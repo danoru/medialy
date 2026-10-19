@@ -29,11 +29,6 @@ import type { CollectionSummary } from "@/lib/db/collections";
 
 type DashboardData = {
   userName: string | null;
-  recommendations: Array<{
-    media: MediaItemDTO;
-    score: number;
-    confidence: number;
-  }>;
   tonightPicksByMediaType: Array<{
     mediaType: MediaType;
     recommendations: Array<{

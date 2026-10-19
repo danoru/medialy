@@ -30,7 +30,7 @@ import { calculatePersonalScore } from "./personalScore";
 import { clamp } from "./pairwise";
 import { calculateRatingCompatibility } from "./compatibility";
 import { RECOMMENDATION_V2 } from "./config";
-import { facetSimilarity, type FeatureRarity } from "./similarity";
+import { facetScore, type FeatureRarity } from "./similarity";
 import {
   eraLabel,
   eraOf,
@@ -324,12 +324,16 @@ export function similaritySignal(
       .filter((example) => example.id !== item.id)
       .map((example) => ({
         example,
-        sim: facetSimilarity(item, example.item, rarity, { portable }).score,
+        sim: facetScore(item, example.item, rarity, portable),
       }))
       .filter((entry) => entry.sim >= minSimilarity)
+      // Ties are common (a shared decade alone scores the same for many
+      // titles), so the tie-break runs often; ids are lowercase cuids, where
+      // plain comparison gives localeCompare's order far more cheaply.
       .sort(
         (a, b) =>
-          b.sim - a.sim || a.example.id.localeCompare(b.example.id),
+          b.sim - a.sim ||
+          (a.example.id < b.example.id ? -1 : a.example.id > b.example.id ? 1 : 0),
       )
       .slice(0, neighbours);
     if (matched.length === 0) return null;

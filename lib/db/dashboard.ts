@@ -2,10 +2,6 @@ import { unstable_cache } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { CATALOG_CACHE_TAG, CATALOG_REVALIDATE_SECONDS } from "@/lib/cache";
-import {
-  getFollowCompatibility,
-  getGenreInsightsByMediaType,
-} from "@/lib/insights";
 import { toMediaItemDTO } from "@/lib/media";
 import { VISIBLE_MEDIA_TYPES, visibleMediaTypeFilter } from "@/lib/media-types";
 import { getRecommendations } from "@/lib/recommendations";
@@ -338,34 +334,16 @@ export async function getDashboardData() {
   // the one shared (and cross-request cached) catalog read. The Overall Top
   // pool *is* that catalog: it's intentionally global — no archive filter — so
   // the viewer's archive state can't shape the ranking.
-  const [
-    mergedOverallTopItems,
-    recommendations,
-    genreInsights,
-    followCompatibility,
-    followingCount,
-    topRankingContext,
-  ] = await Promise.all([
-    getCatalogWithUser(userId),
-    getRecommendations(),
-    getGenreInsightsByMediaType(),
-    getFollowCompatibility(userId),
-    user
-      ? prisma.userFollow.count({ where: { followerId: userId } })
-      : Promise.resolve(0),
-    buildOverallTopRankingContext(),
-  ]);
-
-  // An item is "active" for this user when it isn't archived — which, on merged
-  // rows, covers both the "no UserMedia row yet" and "row exists" cases the old
-  // relation filter spelled out.
-  const activeItems = mergedOverallTopItems.filter((item) => !item.isArchived);
-  const mediaTypeCounts = VISIBLE_MEDIA_TYPES.map((mediaType) => ({
-    mediaType,
-    _count: {
-      _all: activeItems.filter((item) => item.mediaType === mediaType).length,
-    },
-  })).sort((first, second) => first.mediaType.localeCompare(second.mediaType));
+  // Only what the dashboard shows. Genre insights and follow compatibility
+  // used to load here too — an uncached 112 KB group-by and every followed
+  // user's ratings, about 0.5–0.9 s a request — for panels the page no longer
+  // has.
+  const [mergedOverallTopItems, recommendations, topRankingContext] =
+    await Promise.all([
+      getCatalogWithUser(userId),
+      getRecommendations(),
+      buildOverallTopRankingContext(),
+    ]);
 
   // Same window and ordering as the old per-type queries
   // (`getDashboardUpcomingWhere` + `dashboardUpcomingOrderBy` + take).
@@ -424,21 +402,28 @@ export async function getDashboardData() {
     usualErasByType,
   );
 
+  // Everything returned is serialized into the page, so it carries only what
+  // the dashboard reads: no per-signal explanations, no ranking working.
   return {
     userName: user?.displayName ?? null,
-    topItemsByMediaType,
-    recommendations: recommendations.slice(0, 18),
-    tonightPicksByMediaType,
-    genreInsights,
-    mediaTypeCounts: mediaTypeCounts.map((entry) => ({
+    topItemsByMediaType: topItemsByMediaType.map((entry) => ({
       mediaType: entry.mediaType,
-      count: entry._count._all,
+      items: entry.items.map(({ media, score }) => ({ media, score })),
+    })),
+    tonightPicksByMediaType: tonightPicksByMediaType.map((entry) => ({
+      mediaType: entry.mediaType,
+      recommendations: entry.recommendations.map(
+        ({ media, score, confidence, reason }) => ({
+          media,
+          score,
+          confidence,
+          reason,
+        }),
+      ),
     })),
     upcomingItemsByMediaType: mergedUpcomingByType.map((entry) => ({
       mediaType: entry.mediaType,
       items: entry.items.map(toMediaItemDTO),
     })),
-    followCompatibility: followCompatibility.slice(0, 5),
-    followingCount,
   };
 }

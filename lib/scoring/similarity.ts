@@ -253,3 +253,86 @@ export function facetSimilarity(
 
   return { score, coverage, facets, shared };
 }
+
+/** Sum of every facet weight; the denominator of every facet score. */
+const POSSIBLE_WEIGHT = Object.values(SIMILARITY_FACETS.weights).reduce(
+  (sum, weight) => sum + weight,
+  0,
+);
+
+function sharesAnyKey(a: Map<string, string>, b: Map<string, string>) {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  for (const key of small.keys()) if (large.has(key)) return true;
+  return false;
+}
+
+function sharedKeyCount(a: Map<string, string>, b: Map<string, string>, cap: number) {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  let count = 0;
+  for (const key of small.keys()) {
+    if (large.has(key) && ++count >= cap) break;
+  }
+  return count;
+}
+
+function sharesAnySetKey(a: Set<string>, b: Set<string>) {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  for (const key of small) if (large.has(key)) return true;
+  return false;
+}
+
+/**
+ * Just the number from {@link facetSimilarity}: same facets, same weights,
+ * same result, without the per-facet breakdown or the "what they share"
+ * caption. The recommendation engine compares every candidate against every
+ * rated title — hundreds of thousands of pairs per page — and only needs the
+ * score, so this skips the labels and temporary objects.
+ */
+export function facetScore(
+  a: SimilarityItem,
+  b: SimilarityItem,
+  rarity: FeatureRarity,
+  portable = false,
+): number {
+  const pa = prepare(a);
+  const pb = prepare(b);
+  const weights = SIMILARITY_FACETS.weights;
+  let weighted = 0;
+
+  if (!portable) {
+    if (pa.creators.size > 0 && pb.creators.size > 0 && sharesAnyKey(pa.creators, pb.creators)) {
+      weighted += weights.director;
+    }
+    if (pa.subgenres.size > 0 && pb.subgenres.size > 0) {
+      weighted += weights.subgenre * weightedOverlap(pa.subgenres, pb.subgenres, rarity);
+    }
+    if (pa.actors.size > 0 && pb.actors.size > 0) {
+      const common = sharedKeyCount(pa.actors, pb.actors, 2);
+      if (common > 0) {
+        weighted +=
+          weights.actor * (common === 1 ? SIMILARITY_FACETS.singleActorCredit : 1);
+      }
+    }
+  }
+  if (pa.themes.size > 0 && pb.themes.size > 0) {
+    weighted += weights.theme * weightedOverlap(pa.themes, pb.themes, rarity);
+  }
+  if (pa.genres.size > 0 && pb.genres.size > 0) {
+    weighted += weights.genre * weightedOverlap(pa.genres, pb.genres, rarity);
+  }
+
+  let cultureSum = 0;
+  let cultureParts = 0;
+  if (pa.decade != null && pb.decade != null) {
+    const gap = Math.abs(pa.decade - pb.decade);
+    cultureSum += gap === 0 ? 1 : gap === 10 ? 0.5 : 0;
+    cultureParts += 1;
+  }
+  if (pa.countries.size > 0 && pb.countries.size > 0) {
+    cultureSum += sharesAnySetKey(pa.countries, pb.countries) ? 1 : 0;
+    cultureParts += 1;
+  }
+  if (cultureParts > 0) weighted += weights.culture * (cultureSum / cultureParts);
+
+  return POSSIBLE_WEIGHT > 0 ? weighted / POSSIBLE_WEIGHT : 0;
+}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildFeatureRarity,
+  facetScore,
   facetSimilarity,
   type SimilarityItem,
 } from "./similarity";
@@ -131,5 +132,55 @@ describe("compatibility with correlation", () => {
 
   it("returns no correlation when one side never varies", () => {
     expect(pearson(pairsFrom([9, 9, 9, 9, 9, 9, 9, 9], [1, 5, 9, 2, 7, 3, 8, 4]))).toBeNull();
+  });
+});
+
+describe("facetScore", () => {
+  // A small deterministic generator, so the pairs vary but the test doesn't.
+  const pick = <T>(list: T[], seed: number, count: number) =>
+    list.filter((_, index) => (index * 7 + seed * 13) % list.length < count);
+  const genres = ["Drama", "Comedy", "Horror", "Sports", "War"];
+  const tags: Array<[string, string]> = [
+    ["Slasher", "SUBGENRE"],
+    ["Heist", "SUBGENRE"],
+    ["Slow Burn", "MOOD"],
+    ["Revenge", "THEME"],
+    ["Japan", "COUNTRY"],
+    ["France", "COUNTRY"],
+  ];
+  const people: Array<[string, string]> = [
+    ["d1", "DIRECTOR"],
+    ["d2", "DIRECTOR"],
+    ["a1", "ACTOR"],
+    ["a2", "ACTOR"],
+    ["a3", "ACTOR"],
+  ];
+  const make = (seed: number) => ({
+    genres: pick(genres, seed, seed % 4).map((name) => ({ genre: { name } })),
+    tags: pick(tags, seed + 1, seed % 5).map(([name, category]) => ({
+      tag: { name, category, status: "APPROVED" },
+    })),
+    credits: pick(people, seed + 2, seed % 6).map(([id, role]) => ({
+      role,
+      contributor: { id, name: id },
+    })),
+    releaseDate: seed % 3 === 0 ? null : new Date(Date.UTC(1950 + (seed % 7) * 10, 0, 1)),
+  });
+
+  it("matches facetSimilarity's score exactly, full and portable", () => {
+    const items = Array.from({ length: 40 }, (_, seed) => make(seed));
+    const rarity = buildFeatureRarity(items);
+    for (const a of items) {
+      for (const b of items) {
+        expect(facetScore(a, b, rarity)).toBeCloseTo(
+          facetSimilarity(a, b, rarity).score,
+          12,
+        );
+        expect(facetScore(a, b, rarity, true)).toBeCloseTo(
+          facetSimilarity(a, b, rarity, { portable: true }).score,
+          12,
+        );
+      }
+    }
   });
 });
