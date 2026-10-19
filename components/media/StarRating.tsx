@@ -1,9 +1,14 @@
 "use client";
 
-import StarRoundedIcon from "@mui/icons-material/StarRounded";
-import { Box, Rating, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 import type { MediaStatus, MediaType } from "@prisma/client";
-import { useState, useTransition } from "react";
+import {
+  useState,
+  useTransition,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import { setMediaStatus, type RateResult } from "@/app/media/actions";
 import { useToast } from "@/components/shared/Toasts";
 import { statusLabel } from "@/lib/status-labels";
@@ -25,7 +30,14 @@ type RateAction = (formData: FormData) => Promise<RateResult>;
  * Touch-target note: half-star precision means each half is ~20px wide, under
  * the 44px guideline. This is the standard Letterboxd/IMDb tradeoff; we
  * compensate with a >=44px-tall row and a numeric readout so the value is always
- * confirmable. Drop to `precision={1}` if half-stars prove fiddly.
+ * confirmable.
+ *
+ * Built by hand rather than with MUI's `Rating`: at half-star precision that
+ * renders ten radio inputs, ten labels and their icons per control, and the
+ * Library shows fifty at once — about 1,600 elements of server-rendered HTML
+ * for stars alone. This is one focusable slider: the stars are a CSS mask, the
+ * fill is a width, and hover, click and the arrow keys behave as `Rating` did
+ * (clicking your current rating clears it).
  */
 export function StarRating({
   mediaId,
@@ -71,7 +83,24 @@ export function StarRating({
     });
   };
 
+  const [hover, setHover] = useState<number | null>(null);
+  const shown = hover ?? rating;
   const scoreLabel = rating == null ? "–" : `${rating * 2}/10`;
+
+  const valueAt = (event: MouseEvent<HTMLElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return starsAtFraction((event.clientX - rect.left) / rect.width);
+  };
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const next = ratingAfterKey(event.key, rating);
+    if (next === undefined) return;
+    event.preventDefault();
+    if (next !== rating) handleChange(next);
+  };
+
+  const fontSize =
+    size === "small" ? { xs: 32, md: 26 } : { xs: 40, md: 32 };
+  const valueText = rating == null ? "Not rated" : `${rating} stars`;
 
   return (
     <Box
@@ -84,21 +113,44 @@ export function StarRating({
         minHeight: 44,
       }}
     >
-      <Rating
-        aria-label={readOnly ? `Rating for ${title}` : `Rate ${title}`}
-        icon={<StarRoundedIcon fontSize="inherit" />}
-        emptyIcon={<StarRoundedIcon fontSize="inherit" />}
-        max={5}
-        onChange={(_, value) => handleChange(value)}
-        precision={0.5}
-        readOnly={readOnly}
-        sx={{
-          color: "#F59E0B",
-          fontSize: size === "small" ? { xs: 32, md: 26 } : { xs: 40, md: 32 },
-          "& .MuiRating-iconEmpty": { color: "rgba(216,230,255,0.22)" },
-        }}
-        value={rating}
-      />
+      <Box
+        {...(readOnly
+          ? {
+              role: "img",
+              "aria-label": `${valueText} for ${title}`,
+            }
+          : {
+              role: "slider",
+              tabIndex: 0,
+              "aria-label": `Rate ${title}`,
+              "aria-valuemin": 0,
+              "aria-valuemax": MAX_STARS,
+              "aria-valuenow": rating ?? 0,
+              "aria-valuetext": valueText,
+              onKeyDown: handleKeyDown,
+              onPointerMove: (event: PointerEvent<HTMLElement>) => {
+                if (event.pointerType === "mouse") setHover(valueAt(event));
+              },
+              onPointerLeave: () => setHover(null),
+              onClick: (event: MouseEvent<HTMLElement>) => {
+                const value = valueAt(event);
+                setHover(null);
+                handleChange(value === rating ? null : value);
+              },
+            })}
+        sx={[
+          starTrackSx,
+          { fontSize, cursor: readOnly ? "default" : "pointer" },
+        ]}
+      >
+        <Box component="span" sx={starLayerSx(EMPTY_STAR_COLOR)} />
+        <Box
+          component="span"
+          sx={starLayerSx(FILLED_STAR_COLOR)}
+          // Inline, so each value doesn't mint its own style rule.
+          style={{ width: `${((shown ?? 0) / MAX_STARS) * 100}%` }}
+        />
+      </Box>
       <Typography
         sx={{
           color: rating == null ? "text.secondary" : "text.primary",
@@ -111,6 +163,82 @@ export function StarRating({
       </Typography>
     </Box>
   );
+}
+
+const MAX_STARS = 5;
+
+/** The half-star under a point `fraction` of the way across: 0.5 to 5. */
+export function starsAtFraction(fraction: number): number {
+  const stars = fraction * MAX_STARS;
+  return Math.min(MAX_STARS, Math.max(0.5, Math.ceil(stars * 2) / 2));
+}
+
+/**
+ * The rating a key press moves to, in stars; null clears it, and undefined
+ * means the key isn't one the control handles. Arrow keys step half a star
+ * (stepping below half a star clears), Home and End jump to the ends.
+ */
+export function ratingAfterKey(
+  key: string,
+  rating: number | null,
+): number | null | undefined {
+  const current = rating ?? 0;
+  switch (key) {
+    case "ArrowRight":
+    case "ArrowUp":
+      return Math.min(MAX_STARS, current + 0.5);
+    case "ArrowLeft":
+    case "ArrowDown":
+      return current - 0.5 < 0.5 ? null : current - 0.5;
+    case "Home":
+      return 0.5;
+    case "End":
+      return MAX_STARS;
+    case "Delete":
+    case "Backspace":
+      return null;
+    default:
+      return undefined;
+  }
+}
+const FILLED_STAR_COLOR = "#F59E0B";
+const EMPTY_STAR_COLOR = "rgba(216,230,255,0.22)";
+
+/** MUI's StarRounded glyph, as a mask tile one star wide. */
+const STAR_MASK = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12 17.27 4.15 2.51c.76.46 1.69-.22 1.49-1.08l-1.1-4.72 3.67-3.18c.67-.58.31-1.68-.57-1.75l-4.83-.41-1.89-4.46c-.34-.81-1.5-.81-1.84 0L9.19 8.63l-4.83.41c-.88.07-1.24 1.17-.57 1.75l3.67 3.18-1.1 4.72c-.2.86.73 1.54 1.49 1.08z"/></svg>',
+)}")`;
+
+const starTrackSx = {
+  borderRadius: 1,
+  display: "inline-block",
+  flexShrink: 0,
+  height: "1em",
+  position: "relative",
+  touchAction: "manipulation",
+  width: `${MAX_STARS}em`,
+  "&:focus-visible": {
+    outline: "2px solid",
+    outlineColor: "primary.main",
+    outlineOffset: 2,
+  },
+} as const;
+
+function starLayerSx(color: string) {
+  return {
+    backgroundColor: color,
+    height: "100%",
+    left: 0,
+    position: "absolute",
+    top: 0,
+    width: "100%",
+    WebkitMaskImage: STAR_MASK,
+    WebkitMaskRepeat: "repeat-x",
+    WebkitMaskSize: "1em 1em",
+    maskImage: STAR_MASK,
+    maskRepeat: "repeat-x",
+    maskSize: "1em 1em",
+  } as const;
 }
 
 function toastForResult(
