@@ -20,6 +20,7 @@
 *.md
 !README.md
 !lib/scoring/README.md
+!docs/operations.md
 *.pem
 dev-server*.log
 

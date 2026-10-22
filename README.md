@@ -1,191 +1,249 @@
+<div align="center">
+
 # Medialy
 
-Medialy is a local-first media library and recommendation dashboard for tracking movies, TV, games, books, music, watchlists, rankings, friend signals, imports, exports, and upcoming releases.
+### Movies, TV and games, ranked by your taste
 
-## Stack
+Track everything you watch and play, rank it head-to-head, and get recommendations that explain themselves: "because you rated _Cure_ 9/10" instead of a black-box score.
 
-- Next.js App Router
-- React and Material UI
-- Prisma with PostgreSQL
-- Vitest and ESLint
+[![Live Demo](https://img.shields.io/badge/Live_Demo-medialyrecs.vercel.app-F4A98C?style=for-the-badge&logo=vercel&logoColor=white)](https://medialyrecs.vercel.app)
 
-## Getting Started
+Browse the catalog without an account, or sign in with Google to rate, rank and get your own recommendations.
 
-```bash
-npm install
-npm run db:setup
-npm run dev
+![Next.js](https://img.shields.io/badge/Next.js_16-000000?style=flat&logo=nextdotjs&logoColor=white)
+![React](https://img.shields.io/badge/React_19-20232A?style=flat&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat&logo=typescript&logoColor=white)
+![MUI](https://img.shields.io/badge/MUI_9-007FFF?style=flat&logo=mui&logoColor=white)
+![Prisma](https://img.shields.io/badge/Prisma_6-2D3748?style=flat&logo=prisma&logoColor=white)
+![PostgreSQL](<https://img.shields.io/badge/Postgres_(Neon)-4169E1?style=flat&logo=postgresql&logoColor=white>)
+![Auth.js](https://img.shields.io/badge/Auth.js_v5-000000?style=flat)
+![Vitest](https://img.shields.io/badge/Vitest-6E9F18?style=flat&logo=vitest&logoColor=white)
+![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat&logo=vercel&logoColor=white)
+
+<img src="docs/screenshots/dashboard.png" alt="Medialy dashboard: Tonight's pick with its Match score and reason, and the Medialy Top 10" width="100%" />
+
+</div>
+
+---
+
+## ✨ What it does
+
+|     | Feature                         | Details                                                                                                                                                         |
+| --- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🎯  | **Explainable recommendations** | An eleven-signal taste engine scores every unseen title and names its reason: a title you loved, a director you rate highly, a friend whose taste matches yours |
+| ⚔️  | **Head-to-head ranking**        | Pick the better of two titles; an Elo model with decaying K-factor turns those votes into a personal ranking that blends with your star ratings                 |
+| 📚  | **One library, three media**    | Movies, TV and video games share one catalog, with filters by genre, tag, status and score, and inline rating                                                   |
+| 🏛️  | **Canon & Discover**            | A pooled Medialy score ranks the all-time best per medium, and Discover splits the catalog into genre "worlds" ordered best-first                               |
+| 👥  | **Friends & taste twins**       | Follow people to see their ratings; compatibility is computed from shared ratings, and strangers with similar taste ("twins") feed recommendations too          |
+| 📅  | **Release radar**               | Upcoming and just-released titles on a calendar, staged from TMDB and IGDB into a review queue before they reach the catalog                                    |
+| 🧾  | **Critic consensus**            | Metacritic, OpenCritic and Rotten Tomatoes scores, weighted by source trust; Metacritic and OpenCritic come from Wikidata, so no API key is needed              |
+| 🔁  | **Import & export**             | Letterboxd CSV import, plus JSON / CSV / Excel export of your whole library                                                                                     |
+| 🛡️  | **Data health**                 | Admin pages for missing or suspect metadata, and a review queue where automated fixes wait as before/after diffs instead of overwriting anything                |
+
+## 📸 Screenshots
+
+|                                                   Head-to-head ranking                                                   |                                              Profile                                              |
+| :----------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------: |
+|             <img src="docs/screenshots/compare.png" alt="Compare: pick the better of two similar titles" />              |  <img src="docs/screenshots/profile.png" alt="Profile: stats, favorites, and recent activity" />  |
+|                                                       **Insights**                                                       |                                             **Canon**                                             |
+| <img src="docs/screenshots/insights.png" alt="Insights: genre performance, taste fingerprint, and score distribution" /> |    <img src="docs/screenshots/canon.png" alt="Canon: top films ranked by the Medialy score" />    |
+|                                                       **Discover**                                                       |                                          **Title page**                                           |
+|               <img src="docs/screenshots/discover.png" alt="Discover: genre worlds ordered best-first" />                | <img src="docs/screenshots/media-detail.png" alt="Title page with the Medialy score breakdown" /> |
+
+## 🧠 How recommendations work
+
+Every signal answers one question, "how much will this viewer like the candidate?", as a value on 0–100 centered on 50, plus a 0–1 **reliability** for how much evidence backs it. An unknown signal (no evidence) is different from a neutral one: it moves nothing and adds no confidence.
+
+```
+score      = 50 + Σ weightᵢ × reliabilityᵢ × (valueᵢ − 50)
+confidence = Σ weightᵢ × reliabilityᵢ / Σ weightᵢ
 ```
 
-Copy `.env.example` to `.env` before running database commands. `DATABASE_URL`
-and `DIRECT_URL` must point to a PostgreSQL database.
+| Signal                                              |     Weight | What it measures                                                                              |
+| --------------------------------------------------- | ---------: | --------------------------------------------------------------------------------------------- |
+| Similarity                                          |       0.25 | Your ratings of the 40 most similar titles (director, subgenre, genre, theme, era, cast)      |
+| Contributor / subgenre / genre / theme / era / cast | 0.24 total | Signed, per-medium taste profiles: a disliked director pulls a score down                     |
+| Eras you watch                                      |       0.05 | Which periods you actually track, against the catalog's spread                                |
+| Friends                                             |       0.22 | Followed users' ratings, centered on each friend's own baseline and trust-weighted by overlap |
+| Taste twins                                         |       0.10 | Non-followed users with 15+ shared ratings, scored the same way                               |
+| Critics                                             |       0.28 | External consensus, relative to the title's era                                               |
 
-## Useful Scripts
+A few decisions that matter more than the weights:
 
-```bash
-npm run lint
-npm test
-npm run build
-npm run db:setup
-npm run db:import:sqlite
-npm run prisma:deploy
-npm run candidates:fetch
-npm run upcoming:fetch
-npm run posters:backfill
-npm run completed-at:backfill -- --user <userId>
-npm run ratings:fetch
-npm run opencritic:fetch
+- **Tiering.** Your own history leads; friends fade as personal evidence grows, and critics fade as both do. A brand-new account is ranked by critics alone, so the first page is never empty.
+- **Ratings are relative.** Each rating is read against your usual score in that medium, so a 7 is a disappointment from someone who usually gives 9s and praise from someone who gives 5s.
+- **Calibrated Match.** The raw score passes through a logistic curve fitted on held-out ratings, so "Match 80%" means an estimated 80% chance you rate the title above your own average.
+- **Variety.** Short recommendation rows use maximal marginal relevance, so five picks are not five films by one director, and one slot is reserved for a strong title outside your usual genres or eras.
+- **Measured, not assumed.** `npm run recommendations:evaluate` runs a five-fold, per-medium holdout. In the September 2026 run, the engine ordered liked/disliked pairs correctly about **87%** of the time, against 60–76% for the previous engine.
+
+The full write-up of every signal, constant and evaluation run lives in [`lib/scoring/README.md`](lib/scoring/README.md).
+
+## 🏗️ Architecture
+
+Server components read Postgres through Prisma and render most pages on the server; server actions handle writes. Catalog-wide reads go through one cached fetch, because the database's network egress is the scarcest resource in the system.
+
+```mermaid
+flowchart LR
+  subgraph Browser["🖥️ Browser"]
+    UI["React 19 client components<br/>MUI 9 · dark theme"]
+  end
+
+  subgraph Vercel["▲ Next.js 16 App Router · Vercel"]
+    RSC["Server components"]
+    SA["Server actions<br/>ratings · comparisons · edits"]
+    API["Route handlers<br/>auth · import · export"]
+    SCORE["lib/scoring<br/>pure TS, unit-tested"]
+    CACHE["Shared catalog cache"]
+  end
+
+  DB[("PostgreSQL · Neon<br/>via Prisma")]
+  AUTH["Google OAuth<br/>Auth.js v5"]
+
+  subgraph Scripts["🛠️ Local scripts"]
+    JOBS["Backfills · candidate fetch<br/>rating enrichment · evaluation"]
+  end
+
+  EXT["TMDB · IGDB · RAWG · Wikidata"]
+
+  UI --> RSC
+  UI --> SA
+  UI --> API
+  RSC --> SCORE
+  SA --> SCORE
+  RSC --> CACHE --> DB
+  SA --> DB
+  API --> DB
+  API --- AUTH
+  SA -->|"Add media search"| EXT
+  JOBS --> EXT
+  JOBS -->|"fill blanks only"| DB
 ```
 
-## Deployment Notes
+The scoring code in `lib/scoring` has no React, Next or Prisma imports, so the ranking math is tested directly in Node, and every tunable constant lives in one `config.ts`.
 
-This project is configured for Vercel with PostgreSQL. Create a Vercel Postgres,
-Neon, Supabase, or other hosted PostgreSQL database, then set these Vercel
-environment variables for Production, Preview, and Development:
+<details>
+<summary><b>📁 Project structure</b></summary>
 
-- `DATABASE_URL`: pooled PostgreSQL connection string used by the app.
-- `DIRECT_URL`: direct PostgreSQL connection string used by Prisma migrations.
-
-Vercel uses `pnpm vercel-build`, which runs `prisma migrate deploy`,
-`prisma generate`, and `next build`. The first deployment against an empty
-database creates the tables automatically.
-
-To copy an existing local SQLite database into Postgres:
-
-```bash
-npm run prisma:deploy
-npm run db:import:sqlite
+```
+app/
+├── dashboard/       # Tonight's pick, Top 10, release radar
+├── library/         # Filterable catalog with inline ratings
+├── compare/         # Head-to-head ranking
+├── canon/           # All-time best per medium
+├── discover/        # Genre "worlds", best-first
+├── people/          # Directors, creators, cast
+├── friends/  u/     # Following, compatibility, public profiles
+├── upcoming/        # Release calendar and candidate review queue
+├── insights/        # Taste breakdowns
+├── data-health/     # Metadata gaps, algorithm comparison
+├── admin/           # Edit-suggestion review
+└── api/             # Auth, import, export
+lib/
+├── scoring/         # Elo, personal score, consensus, recommendation engine, calibration
+├── social/          # Follows, feed, overlap
+├── metadata/        # TMDB / IGDB / RAWG providers
+└── db/              # Query helpers and the cached catalog fetch
+prisma/              # Schema and migrations (24 models)
+scripts/             # Backfills, enrichment, evaluation
 ```
 
-The import reads `prisma/dev.db` by default. Pass another SQLite path after
-`--`, for example `npm run db:import:sqlite -- prisma/backup.db`. If the
-Postgres database already contains rows, the import stops; add `--force` to
-clear existing app tables first.
+</details>
 
-External API keys are optional and should be configured through environment
-variables. Which ones you need depends on where the code runs:
+## 🗃️ Data model
 
-**Needed by the deployed app** (set these in Vercel, or "Add media" search
-returns nothing for that media type):
+The catalog is shared; everything personal hangs off `UserMedia`, one row per user and title.
 
-- `TMDB_BEARER_TOKEN` — movie and TV search.
-- `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` — game search via IGDB, which is
-  preferred for its cover art and plain-text summaries.
-- `RAWG_API_KEY` — game search fallback when IGDB is unavailable.
+```mermaid
+erDiagram
+  User      ||--o{ UserMedia           : tracks
+  MediaItem ||--o{ UserMedia           : "tracked as"
+  User      ||--o{ PairwiseComparison  : votes
+  MediaItem ||--o{ PairwiseComparison  : "wins / loses"
+  User      ||--o{ UserFollow          : follows
+  MediaItem ||--o{ ExternalRating      : "scored by"
+  MediaItem ||--o{ MediaGenre          : has
+  MediaItem ||--o{ MediaTag            : has
+  MediaItem ||--o{ MediaCredit         : credits
+  Contributor ||--o{ MediaCredit       : "credited in"
+  MediaItem ||--o{ MediaEditSuggestion : "pending edits"
+  User      ||--o{ CustomList          : curates
+  CustomList ||--o{ ListItem           : contains
 
-**Needed only locally**, by the backfill and discovery scripts: the same four
-keys. There are no Vercel cron jobs, so those scripts never run in production.
-
-Note that Vercel only picks up a new environment variable on the _next_
-deployment, and that each variable is scoped per environment (Production /
-Preview / Development). A search that quietly returns no results is far more
-often a missing key than a missing title — the UI now says so explicitly
-instead of suggesting you check the spelling.
-
-## Discovery Candidates
-
-Fetch external movie, TV, and game candidates into the review queue with:
-
-```bash
-pnpm candidates:fetch -- --mode=popular --types=movie,tv,game --limit=40
-pnpm candidates:fetch -- --mode=top-rated --types=movie,tv,game --limit=40
-pnpm candidates:fetch -- --mode=upcoming --types=movie,tv,game --days=180
+  MediaItem {
+    string id PK
+    string title
+    enum mediaType
+    date releaseDate
+  }
+  UserMedia {
+    string userId FK
+    string mediaId FK
+    enum status
+    float personalRating
+    float pairwiseScore
+    date completedAt
+  }
+  PairwiseComparison {
+    string userId FK
+    string winnerId FK
+    string loserId FK
+  }
+  ExternalRating {
+    string mediaId FK
+    enum source
+    float score
+  }
+  MediaEditSuggestion {
+    string mediaId FK
+    string userId FK
+    enum status
+  }
 ```
 
-Use `--dry-run` to preview rows without writing to the database. Candidates are
-deduped against existing media, scored, and staged on the Upcoming page before
-they enter recommendations. `upcoming:fetch` remains as an alias for the same
-pipeline.
+## 🛡️ Data safety
 
-## Data Safety
+Automated work never overwrites data a person entered. Backfills, imports and enrichment scripts fill blank fields only. When a source disagrees with a value that is already set, the script files a `MediaEditSuggestion` with a before/after diff for an admin to accept or reject. The two commands that are destructive by design run as dry runs by default or require a typed confirmation phrase. Details are in [docs/operations.md](docs/operations.md#data-safety).
 
-The rule is that automated work never overwrites data a person entered. In
-practice:
+## 🧰 Tech stack
 
-- **Backfill and enrichment scripts fill blanks only.** They write a field only
-  when it is empty. When a source disagrees with data already on an item, the
-  script changes nothing and files a PENDING `MediaEditSuggestion` instead, which
-  shows up in `/admin/edits` with a before/after diff to accept or reject. Items
-  with unresolved suggestions also show a "suggested changes" callout on their
-  detail page for admins.
-- **A blank score field means "leave it alone", not "delete it".** Removing a
-  Metacritic / OpenCritic / Rotten Tomatoes score is an explicit checkbox on the
-  edit form. This matters because approving an older edit suggestion replays a
-  full snapshot: before, a snapshot that predated a fetched score would silently
-  drop it.
-- **Imports fill blanks too.** Re-importing a Letterboxd CSV with no description
-  will not clear the description you wrote, and genres/tags/credits are merged
-  additively into existing items rather than replacing them.
-- **`completed-at:backfill` fills blanks only.** It stamps `UserMedia.completedAt`
-  from a single user's historical Letterboxd diary dates and is dry-run by
-  default; it never touches a row that already has a date or was marked "not
-  sure".
+| Layer     | Choice                           | Why                                                                                        |
+| --------- | -------------------------------- | ------------------------------------------------------------------------------------------ |
+| Framework | Next.js 16 (App Router)          | Server components keep catalog queries off the client; server actions for writes           |
+| UI        | MUI 9 + Emotion                  | Accessible dialogs, menus and tooltips, with one theme for the dark design                 |
+| Database  | PostgreSQL on Neon, via Prisma 6 | Relational data with many joins (credits, tags, comparisons); typed queries and migrations |
+| Auth      | Auth.js v5 with Google           | OAuth sign-in with the Prisma adapter; a dev-only credentials login for local testing      |
+| Metadata  | TMDB, IGDB, RAWG, Wikidata       | Free sources for posters, credits, release dates and critic scores                         |
+| Testing   | Vitest (37 test files)           | Fast unit tests for scoring, imports, status rules and text normalization                  |
+| Hosting   | Vercel                           | Migrations run on deploy through `pnpm vercel-build`                                       |
 
-Two commands _are_ destructive by design, and both say so before acting:
+## 🚀 Local development
 
 ```bash
-npm run tags:cleanup            # deletes non-canonical tags (dry-run by default)
-npm run db:import:sqlite -- --force --confirm=DELETE-ALL-POSTGRES-DATA
+# Prerequisites: Node 20+, pnpm, a PostgreSQL database
+pnpm install
+cp .env.example .env   # DATABASE_URL, DIRECT_URL and AUTH_SECRET are required
+pnpm db:setup          # migrate and seed
+pnpm dev               # http://localhost:3001
+
+pnpm test              # Vitest
+pnpm lint              # ESLint
+pnpm typecheck         # tsc --noEmit
 ```
 
-`db:import:sqlite --force` deletes **every app table** and replaces it with the
-contents of a SQLite file, so anything entered since that snapshot is gone. It
-refuses to run on a populated database without the explicit `--confirm` phrase,
-and prints the row counts it would destroy first.
+Google OAuth keys are optional locally: outside production, the sign-in page offers a dev-only login that attaches to the seeded user. TMDB, Twitch (IGDB) and RAWG keys are optional and only power search and backfills for their media type. Database import, deployment, backfill and enrichment commands are documented in [docs/operations.md](docs/operations.md).
 
-## External Ratings
+## ⚖️ Trade-offs
 
-Metacritic and OpenCritic scores are both sourced from Wikidata, so neither
-needs an API key:
+**Egress over freshness.** The database runs on Neon's free tier, whose monthly network egress budget once ran out and took the site down. Catalog reads now go through one shared cache and lean column projections instead of full scans, so a newly added title can take a short while to appear on catalog-wide pages.
 
-```bash
-npm run ratings:fetch -- --dry-run     # Metacritic (movies, TV, games)
-npm run opencritic:fetch -- --dry-run  # OpenCritic (games only)
-```
+**Heuristic engine over a trained model.** The recommender is hand-weighted signals plus a fitted calibration curve, not collaborative filtering or embeddings. With a few thousand ratings from a handful of users, a trained model would overfit; the heuristic engine is explainable, and every reason it shows is the signal that actually moved the score.
 
-Drop `--dry-run` to write, and pass `--limit=50` to cap a run. Both scripts
-fill blanks only: they select just the items with no rating from that source,
-and never update or delete an existing one, so hand-entered scores and curated
-corrections survive a re-run.
+**Critics still win on some histories.** For the two largest rating histories, critic consensus alone ranks held-out titles about as well as the engine, because those viewers mostly agree with critics. The engine's advantage is largest where a viewer's taste departs from consensus, and that is the case it is built for.
 
-OpenCritic publishes two numbers per game — a Top Critic Average (`89/100`) and
-a Critics Recommend percentage (`60%`). Only the former is a quality score
-comparable to Metacritic, and it is the only one this script stores.
+**Scripts run locally, not on a cron.** Backfills and candidate fetches are run by hand. That keeps production free of background jobs and API keys it does not need, at the cost of the catalog only growing when someone runs them.
 
-`opencritic:fetch` fills a missing score directly. When a game already has an
-OpenCritic score and the fetched one disagrees, it leaves the existing score
-alone and files the difference to `/admin/edits` for review.
+## 🔭 What I'd do differently
 
-## Poster Backfill
-
-Backfill missing poster URLs with:
-
-```bash
-pnpm posters:backfill
-```
-
-By default this only updates items where `posterUrl` is empty. Add
-`--overwrite` to replace existing poster URLs, and use `--dry-run` to preview
-matches without writing to the database.
-
-For game posters, set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` in `.env`
-to prefer IGDB cover art. Set `RAWG_API_KEY` to use RAWG as a fallback. Then
-run:
-
-```bash
-pnpm posters:backfill -- --type=game --dry-run
-pnpm posters:backfill -- --type=game
-```
-
-To replace existing game images with IGDB covers, falling back to RAWG only when
-IGDB has no cover:
-
-```bash
-pnpm posters:backfill -- --type=game --overwrite --dry-run
-pnpm posters:backfill -- --type=game --overwrite
-```
-
-The poster backfill script also accepts `--type=movie`, `--type=tv`,
-comma-separated values such as `--types=movie,tv,game`, and shorthand flags
-such as `--game`. The older `-game` form is also accepted for game posters.
-Limit a test run with `--limit=20`.
+- **Enrich metadata at import time.** Letterboxd imports arrived without genres or credits, leaving hundreds of titles invisible to the similarity signal until a separate backfill ran.
+- **Build the evaluation harness first.** The first engine shipped before there was a holdout to measure it against; the rewrite only became trustworthy once there was one.
+- **Add end-to-end tests.** Unit tests cover the scoring math well, but flows like import and head-to-head ranking are still checked by hand.
