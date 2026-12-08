@@ -1,3 +1,4 @@
+import { parseSeasonRemovals, parseStagedSeasons } from "@/lib/seasons";
 import {
   MediaStatus,
   MediaType,
@@ -148,6 +149,14 @@ export function mediaFormInputFromFormData(formData: FormData): MediaFormInput {
     ),
     relations: parseStagedRelations(formData.get("relationsJson")),
     releaseEvents: parseStagedReleaseEvents(formData.get("releaseEventsJson")),
+    ...(mediaType === "TV_SHOW"
+      ? {
+          seasonChanges: parseStagedSeasons(formData.get("seasonsJson")),
+          seasonRemovals: parseSeasonRemovals(
+            formData.get("seasonRemovalsJson"),
+          ),
+        }
+      : {}),
   };
 }
 

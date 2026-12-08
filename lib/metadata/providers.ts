@@ -1,5 +1,6 @@
 import { MediaType } from "@prisma/client";
 import type { CreditInput } from "@/lib/credits";
+import { seasonsFromTmdb, type SeasonInput } from "@/lib/seasons";
 
 /**
  * Free-text search against the upstream metadata providers, so a user can add a
@@ -67,6 +68,8 @@ export type ProviderDetails = {
   tags: string[];
   platforms: string[];
   credits: CreditInput[];
+  /** TV only: the show's seasons from TMDB, specials excluded. */
+  seasons?: SeasonInput[];
 };
 
 /** Why a media type couldn't be searched. Both are operator problems. */
@@ -297,6 +300,9 @@ async function tmdbDetails(
     tags: [],
     platforms: [],
     credits: tmdbCredits(record, endpoint),
+    ...(endpoint === "tv"
+      ? { seasons: seasonsFromTmdb(record.seasons, TMDB_IMAGE_BASE) }
+      : {}),
   };
 }
 
@@ -343,6 +349,111 @@ function tmdbCredits(
   const cast = people(arrayValue(credits.cast).slice(0, 8));
   if (cast.length > 0) out.push(credit("ACTOR", cast));
   return out;
+}
+
+// ─── TMDB TV seasons (sync) ──────────────────────────────────────────
+
+export type TmdbTvSeasons = {
+  tmdbId: string;
+  /** TMDB's show status: "Returning Series", "Ended", "Canceled", … */
+  status: string | null;
+  seasons: SeasonInput[];
+};
+
+/**
+ * One show's seasons from `tv/{id}`. Null when TMDB is unreachable or the id is
+ * unknown; the caller reports it rather than treating it as "no seasons".
+ */
+export async function fetchTmdbTvSeasons(
+  tmdbId: string,
+): Promise<TmdbTvSeasons | null> {
+  const url = new URL(`${TMDB_API_BASE}/tv/${tmdbId}`);
+  url.searchParams.set("language", "en-US");
+  const record = recordValue(await tmdbFetch(url));
+  if (record.id == null) return null;
+  return {
+    tmdbId,
+    status: stringValue(record.status),
+    seasons: seasonsFromTmdb(record.seasons, TMDB_IMAGE_BASE),
+  };
+}
+
+/**
+ * A TVMaze show → its TMDB id, through the TheTVDB or IMDb id TVMaze records
+ * and TMDB's `find` endpoint. Null when neither id leads to exactly one show.
+ */
+export async function tmdbTvIdFromTvmaze(
+  tvmazeId: string,
+): Promise<string | null> {
+  const response = await fetch(`https://api.tvmaze.com/shows/${tvmazeId}`);
+  if (!response.ok) return null;
+  const externals = recordValue(recordValue(await response.json()).externals);
+  const lookups: Array<[string, string | null]> = [
+    ["tvdb_id", externals.thetvdb == null ? null : String(externals.thetvdb)],
+    ["imdb_id", stringValue(externals.imdb)],
+  ];
+  for (const [source, id] of lookups) {
+    if (!id) continue;
+    const url = new URL(`${TMDB_API_BASE}/find/${encodeURIComponent(id)}`);
+    url.searchParams.set("external_source", source);
+    const results = arrayValue(recordValue(await tmdbFetch(url)).tv_results);
+    if (results.length === 1) {
+      const found = recordValue(results[0]).id;
+      if (typeof found === "number") return String(found);
+    }
+  }
+  return null;
+}
+
+/**
+ * TMDB TV search by title, keeping only exact matches: the normalized name (or
+ * original name) equals the title, and when `year` is known the first-air
+ * year matches too. Returns every exact match so the caller can refuse an
+ * ambiguous one.
+ */
+export async function searchTmdbTvExact(
+  title: string,
+  year: number | null,
+): Promise<Array<{ tmdbId: string; name: string; year: number | null }>> {
+  const url = new URL(`${TMDB_API_BASE}/search/tv`);
+  url.searchParams.set("query", title);
+  url.searchParams.set("include_adult", "false");
+  url.searchParams.set("language", "en-US");
+  if (year) url.searchParams.set("first_air_date_year", String(year));
+  const results = arrayValue(recordValue(await tmdbFetch(url)).results);
+
+  const wanted = normalizeForMatch(title);
+  return results
+    .map((raw) => recordValue(raw))
+    .filter((record) => {
+      const names = [stringValue(record.name), stringValue(record.original_name)]
+        .filter(isPresent)
+        .map(normalizeForMatch);
+      if (!names.includes(wanted)) return false;
+      if (year == null) return true;
+      return yearOf(stringValue(record.first_air_date)) === year;
+    })
+    .flatMap((record) =>
+      typeof record.id === "number"
+        ? [
+            {
+              tmdbId: String(record.id),
+              name: stringValue(record.name) ?? title,
+              year: yearOf(stringValue(record.first_air_date)),
+            },
+          ]
+        : [],
+    );
+}
+
+function normalizeForMatch(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replaceAll("&", "and")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 }
 
 async function tmdbGenres(

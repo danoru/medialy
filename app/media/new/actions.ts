@@ -12,6 +12,7 @@ import {
   upsertMediaRelations,
 } from "@/lib/media";
 import { recomputeMediaScores } from "@/lib/scoring/recompute";
+import { createProviderSeasons } from "@/lib/db/seasons";
 import { splitGenresAndTags } from "@/lib/taxonomy";
 import {
   fetchProviderDetails,
@@ -124,6 +125,7 @@ export async function addMediaFromProvider(formData: FormData) {
   });
 
   await upsertMediaRelations(created.id, { ...input, mediaType });
+  await createProviderSeasons(created.id, details.seasons);
   await recomputeMediaScores(created.id, user.id);
 
   revalidatePath("/library");

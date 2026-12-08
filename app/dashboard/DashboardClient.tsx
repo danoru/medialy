@@ -47,7 +47,8 @@ type DashboardData = {
   }>;
   upcomingItemsByMediaType: Array<{
     mediaType: MediaType;
-    items: MediaItemDTO[];
+    /** `radarKey` tells a season premiere or re-release apart from its title. */
+    items: Array<MediaItemDTO & { radarKey?: string }>;
   }>;
 };
 

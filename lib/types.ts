@@ -1,3 +1,4 @@
+import type { SeasonInput } from "@/lib/seasons";
 import type {
   ComparisonContext,
   ContributorKind,
@@ -115,6 +116,12 @@ export type MediaFormInput = {
    */
   relations?: MediaRelationInput[];
   releaseEvents?: MediaReleaseEventInput[];
+  /**
+   * TV only: seasons added or changed, and season numbers removed. Untouched
+   * seasons are never submitted (see `planFormSeasonChanges`).
+   */
+  seasonChanges?: SeasonInput[];
+  seasonRemovals?: number[];
 };
 
 export type MediaRelationInput = {

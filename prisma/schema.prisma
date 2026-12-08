@@ -51,6 +51,7 @@ model MediaItem {
   relationsFrom   MediaRelation[]      @relation("RelationFrom")
   relationsTo     MediaRelation[]      @relation("RelationTo")
   releaseEvents   MediaReleaseEvent[]
+  seasons         MediaSeason[]
 
   @@unique([title, mediaType])
   @@index([mediaType])
@@ -101,6 +102,31 @@ model MediaReleaseEvent {
 
   @@index([mediaId])
   @@index([date])
+}
+
+/// One season of a TV_SHOW (see docs/tv-seasons-plan.md). Season 0 (TMDB's
+/// "Specials") is not stored. Seasons are matched by `number`, never deleted
+/// and recreated, so per-user season state can point at them. `airDate` is the
+/// premiere (UTC midnight, same convention as `releaseDate`); season 1's is the
+/// show's own release, so only seasons 2+ surface as upcoming premieres.
+/// `manuallyEdited` marks a season someone changed by hand: the TMDB sync then
+/// only fills its blanks and never overwrites it.
+model MediaSeason {
+  id             String    @id @default(cuid())
+  mediaId        String
+  number         Int
+  title          String?
+  airDate        DateTime?
+  episodeCount   Int?
+  posterUrl      String?
+  manuallyEdited Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  media MediaItem @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@unique([mediaId, number])
+  @@index([airDate])
 }
 
 /// Per-user state for a `MediaItem`. One row per `(userId, mediaId)` — created

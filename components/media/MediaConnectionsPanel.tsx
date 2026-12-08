@@ -1,6 +1,7 @@
 "use client";
 
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import {
   Autocomplete,
   Box,
@@ -18,7 +19,8 @@ import Link from "next/link";
 import type { MediaType, RelationKind, ReleaseKind } from "@prisma/client";
 import { useState, useTransition } from "react";
 import { formatMediaType } from "@/lib/format";
-import { formatCalendarDate } from "@/lib/date-labels";
+import { calendarIsoDate, formatCalendarDate } from "@/lib/date-labels";
+import type { SeasonView } from "@/lib/db/seasons";
 import {
   RELATION_FORWARD_LABEL,
   RELATION_INVERSE_LABEL,
@@ -60,6 +62,7 @@ export function MediaConnectionsPanel({
   fallbackTitle,
   relations: initialRelations,
   events: initialEvents,
+  seasons: initialSeasons,
   searchAction,
 }: {
   canEdit: boolean;
@@ -67,12 +70,25 @@ export function MediaConnectionsPanel({
   fallbackTitle: string;
   relations: RelationView[];
   events: ReleaseEventView[];
+  /** TV only. Leave undefined for other types: no seasons field is submitted. */
+  seasons?: SeasonView[];
   searchAction: (query: string) => Promise<SearchOption[]>;
 }) {
   const [relations, setRelations] = useState<RelationView[]>(initialRelations);
   const [events, setEvents] = useState<ReleaseEventView[]>(initialEvents);
+  const [seasons, setSeasons] = useState<SeasonView[]>(initialSeasons ?? []);
+  // Only what was touched is submitted: added/edited season numbers, and
+  // removed ones. Untouched seasons never travel, so a stale form can't
+  // delete or rewind them (see `planFormSeasonChanges`).
+  const [dirtySeasons, setDirtySeasons] = useState<Set<number>>(new Set());
+  const [removedSeasons, setRemovedSeasons] = useState<Set<number>>(new Set());
+  const managesSeasons = initialSeasons !== undefined;
+  const storedNumbers = new Set(
+    (initialSeasons ?? []).map((season) => season.number),
+  );
 
-  const hasAny = relations.length > 0 || events.length > 0;
+  const hasAny =
+    relations.length > 0 || events.length > 0 || seasons.length > 0;
   if (!hasAny && !canEdit) return null;
 
   return (
@@ -104,6 +120,65 @@ export function MediaConnectionsPanel({
         )}
       />
 
+      {managesSeasons ? (
+        <>
+          <input
+            name="seasonsJson"
+            type="hidden"
+            value={JSON.stringify(
+              seasons
+                .filter((season) => dirtySeasons.has(season.number))
+                .map((season) => ({
+                  number: season.number,
+                  title: season.title,
+                  airDate: season.airDate,
+                  episodeCount: season.episodeCount,
+                })),
+            )}
+          />
+          <input
+            name="seasonRemovalsJson"
+            type="hidden"
+            value={JSON.stringify([...removedSeasons])}
+          />
+        </>
+      ) : null}
+
+      {managesSeasons ? (
+        <>
+          <SeasonsSection
+            canEdit={canEdit}
+            onChange={(next) => {
+              setSeasons((current) =>
+                [...current.filter((s) => s.number !== next.number), next].sort(
+                  (a, b) => a.number - b.number,
+                ),
+              );
+              setDirtySeasons((current) => new Set(current).add(next.number));
+              setRemovedSeasons((current) => {
+                const updated = new Set(current);
+                updated.delete(next.number);
+                return updated;
+              });
+            }}
+            onRemove={(number) => {
+              setSeasons((current) =>
+                current.filter((s) => s.number !== number),
+              );
+              setDirtySeasons((current) => {
+                const updated = new Set(current);
+                updated.delete(number);
+                return updated;
+              });
+              if (storedNumbers.has(number)) {
+                setRemovedSeasons((current) => new Set(current).add(number));
+              }
+            }}
+            seasons={seasons}
+          />
+          <Divider />
+        </>
+      ) : null}
       <RelationsSection
         canEdit={canEdit}
         onAdd={(relation) => setRelations((current) => [...current, relation])}
@@ -444,6 +519,221 @@ function AddReleaseEventRow({
         </Button>
       </Stack>
     </Box>
+  );
+}
+
+function SeasonsSection({
+  canEdit,
+  onChange,
+  onRemove,
+  seasons,
+}: {
+  canEdit: boolean;
+  onChange: (season: SeasonView) => void;
+  onRemove: (number: number) => void;
+  seasons: SeasonView[];
+}) {
+  const [editing, setEditing] = useState<number | null>(null);
+  const nextNumber =
+    seasons.reduce((max, season) => Math.max(max, season.number), 0) + 1;
+
+  return (
+    <Stack spacing={1.5}>
+      <SectionHeading>Seasons</SectionHeading>
+      {seasons.length > 0 ? (
+        <Stack spacing={1}>
+          {seasons.map((season) =>
+            editing === season.number ? (
+              <SeasonFields
+                initial={season}
+                key={season.number}
+                lockNumber
+                onCancel={() => setEditing(null)}
+                onSave={(next) => {
+                  onChange({ ...season, ...next });
+                  setEditing(null);
+                }}
+                saveLabel="Done"
+              />
+            ) : (
+              <Box key={season.number} sx={rowSx}>
+                <Chip
+                  label={`Season ${season.number}`}
+                  size="small"
+                  sx={{ flexShrink: 0 }}
+                />
+                {season.title &&
+                season.title.toLowerCase() !== `season ${season.number}` ? (
+                  <Typography noWrap sx={{ fontWeight: 600, minWidth: 0 }}>
+                    {season.title}
+                  </Typography>
+                ) : null}
+                {season.episodeCount ? (
+                  <Typography color="text.secondary" variant="body2">
+                    {season.episodeCount} ep
+                  </Typography>
+                ) : null}
+                <Typography
+                  color="text.secondary"
+                  sx={{ ml: "auto", whiteSpace: "nowrap" }}
+                  variant="body2"
+                >
+                  {season.airDate
+                    ? formatCalendarDate(season.airDate)
+                    : "No premiere date"}
+                </Typography>
+                {canEdit ? (
+                  <>
+                    <IconButton
+                      aria-label={`Edit season ${season.number}`}
+                      onClick={() => setEditing(season.number)}
+                      sx={{ height: 44, width: 44 }}
+                    >
+                      <EditRoundedIcon fontSize="small" />
+                    </IconButton>
+                    <IconButton
+                      aria-label={`Remove season ${season.number}`}
+                      onClick={() => onRemove(season.number)}
+                      sx={{ height: 44, width: 44 }}
+                    >
+                      <CloseRoundedIcon fontSize="small" />
+                    </IconButton>
+                  </>
+                ) : null}
+              </Box>
+            ),
+          )}
+        </Stack>
+      ) : (
+        <EmptyRow>No seasons recorded.</EmptyRow>
+      )}
+      {canEdit && editing === null ? (
+        <Box sx={addFormSx}>
+          <Typography sx={addFormCaptionSx} variant="labelMd">
+            Add a season
+          </Typography>
+          <SeasonFields
+            initial={{
+              id: "",
+              number: nextNumber,
+              title: null,
+              airDate: null,
+              episodeCount: null,
+            }}
+            key={nextNumber}
+            onSave={(next) => onChange({ id: `new:${next.number}`, ...next })}
+            saveLabel="Add"
+            takenNumbers={seasons.map((season) => season.number)}
+          />
+        </Box>
+      ) : null}
+    </Stack>
+  );
+}
+
+/** Number, name, premiere date and episode count for one season. */
+function SeasonFields({
+  initial,
+  lockNumber = false,
+  onCancel,
+  onSave,
+  saveLabel,
+  takenNumbers = [],
+}: {
+  initial: SeasonView;
+  lockNumber?: boolean;
+  onCancel?: () => void;
+  onSave: (season: Omit<SeasonView, "id">) => void;
+  saveLabel: string;
+  takenNumbers?: number[];
+}) {
+  const [number, setNumber] = useState(String(initial.number));
+  const [title, setTitle] = useState(initial.title ?? "");
+  const [date, setDate] = useState(
+    initial.airDate ? calendarIsoDate(initial.airDate) : "",
+  );
+  const [episodes, setEpisodes] = useState(
+    initial.episodeCount ? String(initial.episodeCount) : "",
+  );
+
+  const parsedNumber = Number(number);
+  const numberValid =
+    Number.isInteger(parsedNumber) &&
+    parsedNumber >= 1 &&
+    parsedNumber <= 500 &&
+    !takenNumbers.includes(parsedNumber);
+  const parsedEpisodes = Number(episodes);
+
+  const save = () => {
+    if (!numberValid) return;
+    onSave({
+      number: parsedNumber,
+      title: title.trim() || null,
+      // Calendar dates are stored at UTC midnight (see lib/date-labels.ts).
+      airDate: date ? `${date}T00:00:00.000Z` : null,
+      episodeCount:
+        episodes && Number.isInteger(parsedEpisodes) && parsedEpisodes > 0
+          ? parsedEpisodes
+          : null,
+    });
+  };
+
+  return (
+    <Stack
+      direction={{ xs: "column", sm: "row" }}
+      spacing={1}
+      sx={{ alignItems: { sm: "center" } }}
+    >
+      <TextField
+        disabled={lockNumber}
+        error={!lockNumber && number !== "" && !numberValid}
+        label="Season"
+        onChange={(event) => setNumber(event.target.value)}
+        size="small"
+        sx={{ width: { sm: 90 } }}
+        type="number"
+        value={number}
+      />
+      <TextField
+        label="Name (optional)"
+        onChange={(event) => setTitle(event.target.value)}
+        placeholder="e.g. Book Two: Earth"
+        size="small"
+        sx={{ flex: 1, minWidth: 160 }}
+        value={title}
+      />
+      <TextField
+        label="Premiere date"
+        onChange={(event) => setDate(event.target.value)}
+        size="small"
+        slotProps={{ inputLabel: { shrink: true } }}
+        type="date"
+        value={date}
+      />
+      <TextField
+        label="Episodes"
+        onChange={(event) => setEpisodes(event.target.value)}
+        size="small"
+        sx={{ width: { sm: 100 } }}
+        type="number"
+        value={episodes}
+      />
+      {/* type="button": staging must not submit the parent form. */}
+      <Button
+        disabled={!numberValid && !lockNumber}
+        onClick={save}
+        sx={{ minHeight: 44 }}
+        type="button"
+        variant="outlined"
+      >
+        {saveLabel}
+      </Button>
+      {onCancel ? (
+        <Button onClick={onCancel} sx={{ minHeight: 44 }} type="button">
+          Cancel
+        </Button>
+      ) : null}
+    </Stack>
   );
 }
 

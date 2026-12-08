@@ -72,6 +72,7 @@ type ReleaseEntry = {
   genres: string[];
   posterUrl: string | null;
   releaseKind?: ReleaseKind;
+  seasonNumber?: number;
 };
 
 export default async function UpcomingPage({
@@ -140,6 +141,32 @@ export default async function UpcomingPage({
     orderBy: [{ date: releaseOrder }],
   });
 
+  // Third source: new seasons (2+) of shows already here. Season 1 is the
+  // show's own `releaseDate`, already covered above.
+  const rawSeasons =
+    selectedType === "TV_SHOW"
+      ? await prisma.mediaSeason.findMany({
+          where: {
+            number: { gte: 2 },
+            airDate: dateFilter,
+            media: archivedFilter,
+          },
+          select: {
+            id: true,
+            number: true,
+            airDate: true,
+            media: {
+              select: {
+                ...LEAN_MEDIA_SELECT,
+                genres: leanGenreSelect,
+                ...userMediaSelect(userId),
+              },
+            },
+          },
+          orderBy: [{ airDate: releaseOrder }],
+        })
+      : [];
+
   const baseEntries: ReleaseEntry[] = rawItems
     .map(mergeUserMedia)
     .filter((item) => item.releaseDate != null)
@@ -169,7 +196,29 @@ export default async function UpcomingPage({
     };
   });
 
-  const sortedEntries = sortUpcomingItems([...baseEntries, ...eventEntries]);
+  const seasonEntries: ReleaseEntry[] = rawSeasons.flatMap((season) => {
+    if (!season.airDate) return [];
+    const media = mergeUserMedia(season.media);
+    return [
+      {
+        rowKey: `season-${season.id}`,
+        id: media.id,
+        title: `${media.title} · Season ${season.number}`,
+        mediaType: media.mediaType,
+        status: media.status,
+        releaseDate: season.airDate,
+        genres: media.genres.map((entry) => entry.genre.name),
+        posterUrl: media.posterUrl,
+        seasonNumber: season.number,
+      },
+    ];
+  });
+
+  const sortedEntries = sortUpcomingItems([
+    ...baseEntries,
+    ...eventEntries,
+    ...seasonEntries,
+  ]);
   // Released view shows newest-first; upcoming shows soonest-first.
   const entries =
     mode === "released" ? sortedEntries.reverse() : sortedEntries;
@@ -184,6 +233,8 @@ export default async function UpcomingPage({
     status: entry.status,
     relativeLabel: formatUpcomingRelativeLabel(entry.releaseDate, now),
     releaseKind: entry.releaseKind,
+    seasonNumber: entry.seasonNumber,
+    rowKey: entry.rowKey,
   }));
 
   const initialMonth = entries[0]?.releaseDate

@@ -146,7 +146,7 @@ export function ReleaseRadar({
   items,
   mediaType,
 }: {
-  items: MediaItemDTO[];
+  items: Array<MediaItemDTO & { radarKey?: string }>;
   mediaType: MediaType;
 }) {
   const points = useMemo(() => layoutReleaseRadar(items), [items]);
@@ -309,7 +309,7 @@ export function ReleaseRadar({
         {points.map((point) => (
           <RadarBlip
             accent={accent}
-            key={point.item.id}
+            key={point.item.radarKey ?? point.item.id}
             opensLeft={captionOpensLeft(point, points)}
             point={point}
           />

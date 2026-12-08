@@ -7,7 +7,8 @@ import { VISIBLE_MEDIA_TYPES, visibleMediaTypeFilter } from "@/lib/media-types";
 import { getRecommendations } from "@/lib/recommendations";
 import type { MediaItemDTO } from "@/lib/types";
 import { getCurrentUser } from "@/lib/user";
-import { startOfToday } from "@/lib/upcoming";
+import { startOfToday, UPCOMING_HORIZON_DAYS } from "@/lib/upcoming";
+import { RELEASE_KIND_LABEL } from "@/lib/media-relations";
 import { getCatalogWithUser } from "@/lib/db/catalog";
 import { TOP_RANKING } from "@/lib/scoring/config";
 import {
@@ -338,27 +339,88 @@ export async function getDashboardData() {
   // used to load here too — an uncached 112 KB group-by and every followed
   // user's ratings, about 0.5–0.9 s a request — for panels the page no longer
   // has.
-  const [mergedOverallTopItems, recommendations, topRankingContext] =
-    await Promise.all([
-      getCatalogWithUser(userId),
-      getRecommendations(),
-      buildOverallTopRankingContext(),
-    ]);
+  const [
+    mergedOverallTopItems,
+    recommendations,
+    topRankingContext,
+    [seasonPremieres, releaseEventRows],
+  ] = await Promise.all([
+    getCatalogWithUser(userId),
+    getRecommendations(),
+    buildOverallTopRankingContext(),
+    getUpcomingFollowOns(today),
+  ]);
 
   // Same window and ordering as the old per-type queries
   // (`getDashboardUpcomingWhere` + `dashboardUpcomingOrderBy` + take).
-  const upcomingPool = mergedOverallTopItems
-    .filter((item) => item.releaseDate != null && item.releaseDate >= today)
-    .sort(
-      (first, second) =>
-        (first.releaseDate?.getTime() ?? 0) -
-          (second.releaseDate?.getTime() ?? 0) ||
-        first.title.localeCompare(second.title),
-    );
+  //
+  // Besides brand-new titles, the radar shows what's next for titles already
+  // here: season premieres (2+; season 1 is the show's own release date) and
+  // dated re-releases. Each is a copy of its title, renamed and re-dated, that
+  // still links to the title; `radarKey` keeps it apart from the title itself.
+  // Only for titles the viewer tracks: every show's next season would crowd
+  // brand-new releases off a radar that holds a handful of blips.
+  type UpcomingEntry = {
+    item: (typeof mergedOverallTopItems)[number];
+    radarKey: string;
+  };
+  const trackedById = new Map(
+    mergedOverallTopItems
+      .filter(
+        (item) =>
+          !item.isArchived &&
+          item.status !== "UNTRACKED" &&
+          item.status !== "NOT_INTERESTED",
+      )
+      .map((item) => [item.id, item]),
+  );
+  const followOns: UpcomingEntry[] = [
+    ...seasonPremieres.flatMap((season) => {
+      const show = trackedById.get(season.mediaId);
+      if (!show || !season.airDate) return [];
+      return [
+        {
+          item: {
+            ...show,
+            title: `${show.title} · Season ${season.number}`,
+            releaseDate: season.airDate,
+          },
+          radarKey: `season-${season.mediaId}-${season.number}`,
+        },
+      ];
+    }),
+    ...releaseEventRows.flatMap((event) => {
+      const parent = trackedById.get(event.mediaId);
+      if (!parent) return [];
+      return [
+        {
+          item: {
+            ...parent,
+            title:
+              event.title ??
+              `${parent.title} · ${RELEASE_KIND_LABEL[event.kind]}`,
+            releaseDate: event.date,
+          },
+          radarKey: `event-${event.id}`,
+        },
+      ];
+    }),
+  ];
+  const upcomingPool: UpcomingEntry[] = [
+    ...mergedOverallTopItems
+      .filter((item) => item.releaseDate != null && item.releaseDate >= today)
+      .map((item) => ({ item, radarKey: item.id })),
+    ...followOns,
+  ].sort(
+    (first, second) =>
+      (first.item.releaseDate?.getTime() ?? 0) -
+        (second.item.releaseDate?.getTime() ?? 0) ||
+      first.item.title.localeCompare(second.item.title),
+  );
   const mergedUpcomingByType = VISIBLE_MEDIA_TYPES.map((mediaType) => ({
     mediaType,
     items: upcomingPool
-      .filter((item) => item.mediaType === mediaType)
+      .filter((entry) => entry.item.mediaType === mediaType)
       .slice(0, DASHBOARD_UPCOMING_TAKE),
   }));
 
@@ -423,7 +485,33 @@ export async function getDashboardData() {
     })),
     upcomingItemsByMediaType: mergedUpcomingByType.map((entry) => ({
       mediaType: entry.mediaType,
-      items: entry.items.map(toMediaItemDTO),
+      items: entry.items.map((upcoming) => ({
+        ...toMediaItemDTO(upcoming.item),
+        radarKey: upcoming.radarKey,
+      })),
     })),
   };
+}
+
+/**
+ * Season premieres and re-releases due inside the radar's horizon. Two small
+ * indexed date-range reads, kept apart from the cached catalog scan (Neon
+ * egress); their parent titles are looked up in that catalog instead.
+ */
+function getUpcomingFollowOns(today: Date) {
+  const until = new Date(today.getTime() + UPCOMING_HORIZON_DAYS * 86_400_000);
+  return Promise.all([
+    prisma.mediaSeason.findMany({
+      where: { number: { gte: 2 }, airDate: { gte: today, lte: until } },
+      select: { mediaId: true, number: true, airDate: true },
+      orderBy: { airDate: "asc" },
+      take: 200,
+    }),
+    prisma.mediaReleaseEvent.findMany({
+      where: { date: { gte: today, lte: until } },
+      select: { id: true, mediaId: true, kind: true, title: true, date: true },
+      orderBy: { date: "asc" },
+      take: 200,
+    }),
+  ]);
 }

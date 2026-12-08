@@ -60,6 +60,10 @@ function snapshotToFormInput(snapshot: EditSuggestionSnapshot): MediaFormInput {
       date: event.date,
       title: event.title,
     })),
+    // Only what the suggestion added, changed or removed; absent on older
+    // suggestions, which leaves the show's seasons alone.
+    seasonChanges: snapshot.seasonChanges?.map((season) => ({ ...season })),
+    seasonRemovals: snapshot.seasonRemovals,
   };
 }
 

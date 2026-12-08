@@ -28,6 +28,7 @@
     "taxonomy:report": "tsx scripts/report-taxonomy-issues.ts",
     "candidates:fetch": "tsx scripts/fetch-upcoming.ts",
     "upcoming:fetch": "tsx scripts/fetch-upcoming.ts",
+    "seasons:sync": "tsx scripts/sync-tv-seasons.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

@@ -1,3 +1,4 @@
+import { getSeasonViews } from "@/lib/db/seasons";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Card, CardContent, Divider, Stack, Typography } from "@mui/material";
@@ -39,7 +40,7 @@ export default async function EditMediaPage({
 }) {
   const { id } = await params;
   const otherSelect = { id: true, title: true, mediaType: true } as const;
-  const [item, tags, user, relationsFrom, relationsTo, releaseEvents] =
+  const [item, tags, user, relationsFrom, relationsTo, releaseEvents, seasons] =
     await Promise.all([
       getMediaItemDTO(id),
       prisma.tag.findMany({
@@ -62,6 +63,7 @@ export default async function EditMediaPage({
         where: { mediaId: id },
         orderBy: { date: "asc" },
       }),
+      getSeasonViews(id),
     ]);
   if (!item) notFound();
 
@@ -101,6 +103,7 @@ export default async function EditMediaPage({
                 events={events}
                 fallbackTitle={item.title}
                 relations={relations}
+                seasons={item.mediaType === "TV_SHOW" ? seasons : undefined}
                 searchAction={searchMediaItemsForRelation.bind(null, id)}
               />
             }

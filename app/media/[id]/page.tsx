@@ -1,3 +1,5 @@
+import { getSeasonViews, type SeasonView } from "@/lib/db/seasons";
+import { todayCalendarDate } from "@/lib/completion";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { MediaType } from "@prisma/client";
@@ -118,7 +120,7 @@ export default async function MediaDetailPage({
   // active) roughly in half.
   const otherSelect = { id: true, title: true, mediaType: true } as const;
   const [
-    [relationsFrom, relationsTo, releaseEventRows],
+    [relationsFrom, relationsTo, releaseEventRows, seasons],
     otherUserMedia,
     matchSummary,
     friendActivity,
@@ -140,6 +142,9 @@ export default async function MediaDetailPage({
         where: { mediaId: rawItem.id },
         orderBy: { date: "asc" },
       }),
+      rawItem.mediaType === "TV_SHOW"
+        ? getSeasonViews(rawItem.id)
+        : Promise.resolve<SeasonView[]>([]),
     ]),
     // Community average: mean of other Medialy users' computedPersonalScore.
     // Distinct from Consensus (external sources only). Always excludes the
@@ -256,6 +261,8 @@ export default async function MediaDetailPage({
       pendingSuggestionCount={pendingSuggestionCount}
       relations={relations}
       releaseEvents={releaseEvents}
+      seasons={seasons}
+      seasonsAsOf={todayCalendarDate().toISOString()}
       userId={userId}
     />
   );

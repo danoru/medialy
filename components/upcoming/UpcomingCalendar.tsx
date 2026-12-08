@@ -31,6 +31,10 @@ export type CalendarRelease = {
   status: MediaStatus;
   relativeLabel: string;
   releaseKind?: ReleaseKind;
+  /** Set on a season premiere of a show already in the catalog. */
+  seasonNumber?: number;
+  /** Unique per row: a title and its re-release or new season share `id`. */
+  rowKey?: string;
 };
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -366,7 +370,7 @@ function ReleaseCard({ releases }: { releases: CalendarRelease[] }) {
       {shown.map((release) => (
         <Stack
           direction="row"
-          key={release.id}
+          key={release.rowKey ?? release.id}
           spacing={1}
           sx={{ alignItems: "flex-start" }}
         >
@@ -393,7 +397,14 @@ function ReleaseCard({ releases }: { releases: CalendarRelease[] }) {
                 size="small"
                 sx={{ height: 18, "& .MuiChip-label": { px: 0.75 } }}
               />
-              {release.releaseKind ? (
+              {release.seasonNumber ? (
+                <Chip
+                  color="secondary"
+                  label={`Season ${release.seasonNumber}`}
+                  size="small"
+                  sx={{ height: 18, "& .MuiChip-label": { px: 0.75 } }}
+                />
+              ) : release.releaseKind ? (
                 <Chip
                   color="secondary"
                   label={RELEASE_KIND_LABEL[release.releaseKind]}

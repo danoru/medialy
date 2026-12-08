@@ -1,3 +1,4 @@
+import { applyFormSeasonChanges } from "@/lib/db/seasons";
 import type {
   MediaStatus,
   MediaType,
@@ -257,8 +258,19 @@ export async function upsertMediaRelations(
  */
 export async function replaceMediaConnections(
   mediaId: string,
-  input: Pick<MediaFormInput, "relations" | "releaseEvents">,
+  input: Pick<
+    MediaFormInput,
+    "relations" | "releaseEvents" | "seasonChanges" | "seasonRemovals"
+  >,
 ) {
+  // Seasons are matched by number, not wiped and recreated like the rows
+  // below: per-user season state will hang off them.
+  await applyFormSeasonChanges(
+    mediaId,
+    input.seasonChanges,
+    input.seasonRemovals,
+  );
+
   if (input.relations !== undefined) {
     const relations = input.relations
       // An item can't relate to itself, and a self-edge would violate the

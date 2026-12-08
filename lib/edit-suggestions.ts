@@ -11,6 +11,7 @@ import {
 } from "@/lib/media-relations";
 import type { MediaFormInput } from "@/lib/types";
 import { prisma } from "@/lib/prisma";
+import { seasonLabel } from "@/lib/seasons";
 
 /**
  * Edit suggestions store the full proposed `MediaFormInput` so the admin
@@ -33,6 +34,13 @@ export type SnapshotReleaseEvent = {
   title: string | null;
 };
 
+export type SnapshotSeason = {
+  number: number;
+  title: string | null;
+  airDate: string | null; // ISO
+  episodeCount: number | null;
+};
+
 export type EditSuggestionSnapshot = {
   title: string;
   originalTitle: string;
@@ -47,6 +55,14 @@ export type EditSuggestionSnapshot = {
   externalRatings: Array<{ source: string; score: number; scale: number }>;
   relations: SnapshotRelation[];
   releaseEvents: SnapshotReleaseEvent[];
+  /**
+   * TV only, and only in a suggestion's "after": the seasons it adds or
+   * changes and the season numbers it removes. Never the full list, so a
+   * suggestion approved late can't delete a season added in the meantime.
+   * Absent on suggestions made before seasons existed.
+   */
+  seasonChanges?: SnapshotSeason[];
+  seasonRemovals?: number[];
 };
 
 export function inputToSnapshot(input: MediaFormInput): EditSuggestionSnapshot {
@@ -89,7 +105,28 @@ export function inputToSnapshot(input: MediaFormInput): EditSuggestionSnapshot {
         title: event.title,
       })),
     ),
+    ...(input.seasonChanges?.length
+      ? {
+          seasonChanges: sortSeasons(input.seasonChanges.map(toSnapshotSeason)),
+        }
+      : {}),
+    ...(input.seasonRemovals?.length
+      ? { seasonRemovals: [...input.seasonRemovals].sort((a, b) => a - b) }
+      : {}),
   };
+}
+
+function toSnapshotSeason(season: SnapshotSeason): SnapshotSeason {
+  return {
+    number: season.number,
+    title: season.title,
+    airDate: season.airDate,
+    episodeCount: season.episodeCount,
+  };
+}
+
+function sortSeasons(seasons: SnapshotSeason[]): SnapshotSeason[] {
+  return [...seasons].sort((a, b) => a.number - b.number);
 }
 
 function sortRelations(relations: SnapshotRelation[]): SnapshotRelation[] {
@@ -122,7 +159,10 @@ export async function snapshotMediaItem(
       include: {
         genres: { include: { genre: true } },
         tags: { include: { tag: true } },
-        credits: { include: { contributor: true }, orderBy: { order: "asc" } },
+        credits: {
+          include: { contributor: true },
+          orderBy: { order: "asc" },
+        },
         externalRatings: {
           select: { source: true, score: true, scale: true },
           orderBy: { source: "asc" },
@@ -221,6 +261,8 @@ const FIELD_LABELS: Record<string, string> = {
   externalRatings: "External scores",
   relations: "Related titles",
   releaseEvents: "Re-releases",
+  seasonChanges: "Season changes",
+  seasonRemovals: "Seasons removed",
 };
 
 export function diffSnapshots(
@@ -282,6 +324,22 @@ function formatField(key: string, value: unknown): string {
           `${RELEASE_KIND_LABEL[event.kind as ReleaseKind]}${
             event.title ? ` "${event.title}"` : ""
           }: ${event.date.slice(0, 10)}`,
+      )
+      .join(" · ");
+  }
+  if (key === "seasonRemovals" && Array.isArray(value)) {
+    return (value as number[]).map((number) => `Season ${number}`).join(" · ");
+  }
+  if (key === "seasonChanges" && Array.isArray(value)) {
+    return (value as SnapshotSeason[])
+      .map((season) =>
+        [
+          seasonLabel(season),
+          season.airDate ? season.airDate.slice(0, 10) : null,
+          season.episodeCount ? `${season.episodeCount} ep` : null,
+        ]
+          .filter(Boolean)
+          .join(", "),
       )
       .join(" · ");
   }

@@ -1,6 +1,8 @@
 "use client";
 
 import { MATCH_MEANING } from "@/lib/score-display";
+import type { SeasonView } from "@/lib/db/seasons";
+import { SeasonsList } from "@/components/media/SeasonsList";
 import type { MedialyScoreWithRank } from "@/lib/db/canon";
 import ArchiveRoundedIcon from "@mui/icons-material/ArchiveRounded";
 import ArrowBackRoundedIcon from "@mui/icons-material/ArrowBackRounded";
@@ -153,6 +155,8 @@ export function MediaDetailView({
   pendingSuggestionCount = 0,
   relations,
   releaseEvents,
+  seasons = [],
+  seasonsAsOf,
   userId,
 }: {
   /** Your record with each credited person, keyed by contributor id. */
@@ -163,6 +167,10 @@ export function MediaDetailView({
   pendingSuggestionCount?: number;
   relations: RelationView[];
   releaseEvents: ReleaseEventView[];
+  /** TV only: the show's seasons. */
+  seasons?: SeasonView[];
+  /** UTC-midnight ISO "today" the server rendered with; see `SeasonsList`. */
+  seasonsAsOf?: string;
   userId: string | null;
 }) {
   const comparisons = [
@@ -547,8 +555,19 @@ export function MediaDetailView({
         <AvailabilitySection item={item} />
 
         {/* CONNECTIONS (read-only) -------------------------------------- */}
-        {relations.length > 0 || releaseEvents.length > 0 ? (
+        {relations.length > 0 ||
+        releaseEvents.length > 0 ||
+        seasons.length > 0 ? (
           <Box sx={connectionsGridSx}>
+            {seasons.length > 0 ? (
+              <Box>
+                <SectionTitle>Seasons</SectionTitle>
+                <SeasonsList
+                  seasons={seasons}
+                  today={seasonsAsOf ?? new Date().toISOString()}
+                />
+              </Box>
+            ) : null}
             {relations.length > 0 ? (
               <Box>
                 <SectionTitle>Related titles</SectionTitle>
