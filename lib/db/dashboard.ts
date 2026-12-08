@@ -358,8 +358,9 @@ export async function getDashboardData() {
   // here: season premieres (2+; season 1 is the show's own release date) and
   // dated re-releases. Each is a copy of its title, renamed and re-dated, that
   // still links to the title; `radarKey` keeps it apart from the title itself.
-  // Only for titles the viewer tracks: every show's next season would crowd
-  // brand-new releases off a radar that holds a handful of blips.
+  // Only for titles the viewer tracks and hasn't dropped: every show's next
+  // season would crowd brand-new releases off a radar that holds a handful of
+  // blips.
   type UpcomingEntry = {
     item: (typeof mergedOverallTopItems)[number];
     radarKey: string;
@@ -370,7 +371,8 @@ export async function getDashboardData() {
         (item) =>
           !item.isArchived &&
           item.status !== "UNTRACKED" &&
-          item.status !== "NOT_INTERESTED",
+          item.status !== "NOT_INTERESTED" &&
+          item.status !== "DROPPED",
       )
       .map((item) => [item.id, item]),
   );
