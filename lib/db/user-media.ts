@@ -132,12 +132,33 @@ export function mergeUserMedia<T extends { userMedia: UserMediaFields[] }>(
 export async function upsertUserMedia(
   userId: string,
   mediaId: string,
-  data: Partial<Omit<UserMedia, "id" | "userId" | "mediaId" | "createdAt" | "updatedAt">>,
+  data: Partial<
+    Omit<UserMedia, "id" | "userId" | "mediaId" | "createdAt" | "updatedAt">
+  >,
   tx: PrismaLike = prisma,
 ) {
+  const write = withManualRatingFlag(data);
   return tx.userMedia.upsert({
     where: { userId_mediaId: { userId, mediaId } },
-    update: data,
-    create: { userId, mediaId, ...data },
+    update: write,
+    create: { userId, mediaId, ...write },
   });
+}
+
+/**
+ * Any write that sets `personalRating` is a rating the user gave the show
+ * directly, unless the caller says otherwise. Only the season rollup passes
+ * `personalRatingManual: false` (see `lib/season-rollup.ts`); clearing a rating
+ * also clears the flag, handing the show back to its season average.
+ */
+export function withManualRatingFlag<
+  T extends { personalRating?: number | null; personalRatingManual?: boolean },
+>(data: T): T {
+  if (
+    data.personalRating === undefined ||
+    data.personalRatingManual !== undefined
+  ) {
+    return data;
+  }
+  return { ...data, personalRatingManual: data.personalRating != null };
 }

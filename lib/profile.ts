@@ -11,16 +11,18 @@ import { statusLabel } from "@/lib/status-labels";
 export const RANKED_COMPARISON_TARGET = 3;
 
 /** The lenses a user can compare through, in display order. */
-export const TASTE_LENSES: Array<{ context: ComparisonContext; label: string }> =
-  [
-    { context: "STORY", label: "Story" },
-    { context: "VISUALS", label: "Visuals" },
-    { context: "MUSIC", label: "Music" },
-    { context: "GAMEPLAY", label: "Gameplay" },
-    { context: "REWATCHABILITY", label: "Rewatch" },
-    { context: "COMFORT", label: "Comfort" },
-    { context: "SOCIAL", label: "Social" },
-  ];
+export const TASTE_LENSES: Array<{
+  context: ComparisonContext;
+  label: string;
+}> = [
+  { context: "STORY", label: "Story" },
+  { context: "VISUALS", label: "Visuals" },
+  { context: "MUSIC", label: "Music" },
+  { context: "GAMEPLAY", label: "Gameplay" },
+  { context: "REWATCHABILITY", label: "Rewatch" },
+  { context: "COMFORT", label: "Comfort" },
+  { context: "SOCIAL", label: "Social" },
+];
 
 export type ProfileTile = {
   id: string;
@@ -39,6 +41,8 @@ export type ProfileActivity =
       rating: number;
       /** Type-aware status label ("Watched", "Playing") or null when untracked. */
       statusLabel: string | null;
+      /** The show's latest change was finishing this season. */
+      finishedSeason?: number | null;
     }
   | {
       kind: "completed";
@@ -46,6 +50,8 @@ export type ProfileActivity =
       occurredAt: Date | string;
       media: ProfileTile;
       statusLabel: string;
+      /** The show's latest change was finishing this season. */
+      finishedSeason?: number | null;
     }
   | {
       kind: "compared";
@@ -139,7 +145,10 @@ export function lensShares(
   const byContext = new Map<ComparisonContext, number>();
   for (const entry of counts) {
     if (!entry.context) continue;
-    byContext.set(entry.context, (byContext.get(entry.context) ?? 0) + entry.count);
+    byContext.set(
+      entry.context,
+      (byContext.get(entry.context) ?? 0) + entry.count,
+    );
   }
   const total = TASTE_LENSES.reduce(
     (sum, lens) => sum + (byContext.get(lens.context) ?? 0),
@@ -164,6 +173,8 @@ type LibraryRow = {
   updatedAt: Date | string;
   /** When you finished it, if known. Undated completions stay out of the diary. */
   completedAt?: Date | string | null;
+  /** See `finishedSeasonFor`; set for shows whose last change was a season. */
+  finishedSeason?: number | null;
   media: ProfileTile;
 };
 
@@ -176,7 +187,9 @@ type ComparisonRow = {
 };
 
 function toTime(value: Date | string): number {
-  return typeof value === "string" ? new Date(value).getTime() : value.getTime();
+  return typeof value === "string"
+    ? new Date(value).getTime()
+    : value.getTime();
 }
 
 /**
@@ -201,10 +214,12 @@ export function mergeActivity(
         occurredAt,
         media: row.media,
         rating: row.personalRating,
-        statusLabel:
-          row.status === "UNTRACKED"
+        statusLabel: row.finishedSeason
+          ? `Finished season ${row.finishedSeason}`
+          : row.status === "UNTRACKED"
             ? null
             : statusLabel(row.status, row.media.mediaType),
+        finishedSeason: row.finishedSeason ?? null,
       });
     } else if (row.status === "COMPLETED") {
       events.push({
@@ -213,6 +228,7 @@ export function mergeActivity(
         occurredAt,
         media: row.media,
         statusLabel: statusLabel(row.status, row.media.mediaType),
+        finishedSeason: row.finishedSeason ?? null,
       });
     }
   }

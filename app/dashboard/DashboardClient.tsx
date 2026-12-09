@@ -19,6 +19,7 @@ import {
 } from "@/components/dashboard/MediaTypeTabs";
 import { ReleaseRadar } from "@/components/dashboard/ReleaseRadar";
 import { RankedPosterTile } from "@/components/media/RankedPosterTile";
+import { PosterTile } from "@/components/media/PosterCard";
 import { formatMediaType } from "@/lib/format";
 import type { MediaItemDTO } from "@/lib/types";
 import { releaseYearLabel } from "@/lib/date-labels";
@@ -29,6 +30,8 @@ import type { CollectionSummary } from "@/lib/db/collections";
 
 type DashboardData = {
   userName: string | null;
+  /** Finished shows with a season out since (TV view only). */
+  newSeasonItems?: Array<MediaItemDTO & { newSeason: number }>;
   tonightPicksByMediaType: Array<{
     mediaType: MediaType;
     recommendations: Array<{
@@ -87,6 +90,9 @@ export function DashboardClient({
       ).slice(0, 10),
     [data.topItemsByMediaType, mediaType],
   );
+
+  const newSeasonItems = data.newSeasonItems ?? [];
+  const showNewSeasons = mediaType === "TV_SHOW" && newSeasonItems.length > 0;
 
   const upcomingItems = useMemo(
     () =>
@@ -150,10 +156,17 @@ export function DashboardClient({
           display: "grid",
           gap: 2,
           gridTemplateAreas: {
-            xs: `"tonight"\n"top"\n"collections"\n"upcoming"`,
+            xs: showNewSeasons
+              ? `"tonight"\n"top"\n"newseasons"\n"collections"\n"upcoming"`
+              : `"tonight"\n"top"\n"collections"\n"upcoming"`,
             lg: [
               `"tonight tonight tonight tonight tonight tonight tonight tonight tonight tonight tonight tonight"`,
               `"top top top top top top top top top top top top"`,
+              ...(showNewSeasons
+                ? [
+                    `"newseasons newseasons newseasons newseasons newseasons newseasons newseasons newseasons newseasons newseasons newseasons newseasons"`,
+                  ]
+                : []),
               `"collections collections collections collections collections collections upcoming upcoming upcoming upcoming upcoming upcoming"`,
             ].join("\n"),
           },
@@ -236,6 +249,47 @@ export function DashboardClient({
             )}
           </DashboardSection>
         </Box>
+
+        {showNewSeasons ? (
+          <Box sx={{ gridArea: "newseasons", minWidth: 0 }}>
+            <DashboardSection
+              accent={typeAccent}
+              action={
+                <Button
+                  endIcon={<ArrowForwardIcon sx={{ fontSize: 14 }} />}
+                  href="/library?type=TV_SHOW&status=NEW_SEASON"
+                  size="small"
+                  sx={panelActionSx}
+                >
+                  See all
+                </Button>
+              }
+              title="New seasons out"
+              titleVariant="eyebrow"
+            >
+              <Box
+                sx={{
+                  display: "grid",
+                  gap: 1.5,
+                  gridTemplateColumns: {
+                    xs: "repeat(2, minmax(0, 1fr))",
+                    sm: "repeat(5, minmax(0, 1fr))",
+                    lg: "repeat(10, minmax(0, 1fr))",
+                  },
+                  mt: 0.5,
+                }}
+              >
+                {newSeasonItems.map((item) => (
+                  <PosterTile
+                    item={item}
+                    key={item.id}
+                    meta={[`Season ${item.newSeason} out`]}
+                  />
+                ))}
+              </Box>
+            </DashboardSection>
+          </Box>
+        ) : null}
 
         <Box sx={{ gridArea: "collections", minWidth: 0 }}>
           <DashboardSection

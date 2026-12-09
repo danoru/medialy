@@ -27,14 +27,16 @@ export type MetadataGapKey =
   | "missing-date"
   | "missing-poster"
   | "missing-description"
-  | "missing-critic-score";
+  | "missing-critic-score"
+  | "missing-seasons"
+  | "watched-no-season-progress";
 
 export type MetadataGapCheck = {
   key: MetadataGapKey;
   label: string;
   description: string;
   /** Which section of the checklist the check sits in. */
-  group: "genres" | "credits" | "details";
+  group: "genres" | "credits" | "details" | "seasons";
 };
 
 const CREDIT_LABEL: Record<CreditRole, string> = {
@@ -120,7 +122,26 @@ export function metadataGapChecks(mediaType: MediaType): MetadataGapCheck[] {
       group: "details",
     },
   ];
-  return [...genreChecks, ...creditChecks, ...detailChecks];
+  const seasonChecks: MetadataGapCheck[] =
+    mediaType === "TV_SHOW"
+      ? [
+          {
+            key: "missing-seasons",
+            label: "No seasons",
+            description:
+              "Set its TMDB link on the edit page, then run the season sync.",
+            group: "seasons",
+          },
+          {
+            key: "watched-no-season-progress",
+            label: "You watched it; no season progress",
+            description:
+              "Shows you marked watched before seasons existed. Mark the seasons you've seen; nothing changes until you do.",
+            group: "seasons",
+          },
+        ]
+      : [];
+  return [...genreChecks, ...creditChecks, ...detailChecks, ...seasonChecks];
 }
 
 export function isMetadataGapKey(
@@ -133,6 +154,7 @@ export function isMetadataGapKey(
 async function gapWhere(
   mediaType: MediaType,
   key: MetadataGapKey,
+  userId: string,
 ): Promise<Prisma.MediaItemWhereInput> {
   const base = { mediaType };
   const creditRole = CREDIT_ROLE_BY_KEY.get(key);
@@ -168,6 +190,15 @@ async function gapWhere(
       return { ...base, OR: [{ description: null }, { description: "" }] };
     case "missing-critic-score":
       return { ...base, computedConsensusScore: null };
+    case "missing-seasons":
+      return { ...base, seasons: { none: {} } };
+    // Yours alone: the hand-fix list for your own watched shows.
+    case "watched-no-season-progress":
+      return {
+        ...base,
+        userMedia: { some: { userId, status: "COMPLETED" } },
+        seasons: { some: {}, none: { userSeasons: { some: { userId } } } },
+      };
     default:
       return base;
   }
@@ -195,11 +226,14 @@ async function genreCountIds(
 /** One count per check for a media type. */
 export async function getMetadataGapCounts(
   mediaType: MediaType,
+  userId: string,
 ): Promise<Record<string, number>> {
   const checks = metadataGapChecks(mediaType);
   const counts = await Promise.all(
     checks.map(async (check) =>
-      prisma.mediaItem.count({ where: await gapWhere(mediaType, check.key) }),
+      prisma.mediaItem.count({
+        where: await gapWhere(mediaType, check.key, userId),
+      }),
     ),
   );
   return Object.fromEntries(
@@ -218,9 +252,10 @@ export type MetadataGapRow = Awaited<
 export async function getMetadataGapItems(
   mediaType: MediaType,
   key: MetadataGapKey,
+  userId: string,
   page = 1,
 ) {
-  const where = await gapWhere(mediaType, key);
+  const where = await gapWhere(mediaType, key, userId);
   const total = await prisma.mediaItem.count({ where });
   const pageCount = Math.max(1, Math.ceil(total / METADATA_GAP_PAGE_SIZE));
   // A stale link past the end (items got fixed) lands on the last page.

@@ -16,6 +16,11 @@ import {
   userMediaMutationData,
 } from "@/lib/media";
 import { prisma } from "@/lib/prisma";
+import {
+  importSeasonState,
+  rollupShowForUser,
+  type ExportedSeason,
+} from "@/lib/db/season-tracking";
 import { recomputeMediaScores } from "@/lib/scoring/recompute";
 import { requireUser, requireUserId } from "@/lib/user";
 import { upsertUserMedia } from "@/lib/db/user-media";
@@ -176,6 +181,14 @@ export async function buildJsonExport(): Promise<MedialyExport> {
         tags: { include: { tag: true } },
         credits: { include: { contributor: true }, orderBy: { order: "asc" } },
         userMedia: { where: { userId }, take: 1 },
+        // A show's seasons, with your state for each and their critic scores.
+        seasons: {
+          orderBy: { number: "asc" },
+          include: {
+            userSeasons: { where: { userId }, take: 1 },
+            externalRatings: true,
+          },
+        },
       },
     }),
     prisma.genre.findMany(),
@@ -465,7 +478,10 @@ export function parseLetterboxdBundleForImport(bundle: LetterboxdBundleInput) {
         const key = letterboxdMergeKey(input, row);
         const existing = byKey.get(key);
         if (!existing || priority > existing.priority) {
-          byKey.set(key, { input: mergeLetterboxdInputs(existing?.input, input), priority });
+          byKey.set(key, {
+            input: mergeLetterboxdInputs(existing?.input, input),
+            priority,
+          });
         } else {
           byKey.set(key, {
             input: mergeLetterboxdInputs(existing.input, input),
@@ -490,7 +506,10 @@ export function parseLetterboxdBundleForImport(bundle: LetterboxdBundleInput) {
   return { rows: Array.from(byKey.values(), (entry) => entry.input), errors };
 }
 
-function letterboxdMergeKey(input: MediaFormInput, row: Record<string, string>) {
+function letterboxdMergeKey(
+  input: MediaFormInput,
+  row: Record<string, string>,
+) {
   const uri =
     readLetterboxdCell(row, "Letterboxd URI") ||
     readLetterboxdCell(row, "LetterboxdURI");
@@ -734,17 +753,38 @@ export async function importJsonExport(
         role?: string;
         contributor?: { name?: string; kind?: string };
       }>;
+      // Your own state, as `buildJsonExport` writes it.
+      userMedia?: Array<{
+        status?: string;
+        personalRating?: number | null;
+        personalRatingManual?: boolean;
+        isFavorite?: boolean;
+      }>;
+      seasons?: ExportedSeason[];
     };
+    // The export nests your status and rating under `userMedia`; older
+    // readers looked for them on the item itself and so restored nothing.
+    const own = item.userMedia?.[0];
+    const status = own?.status ?? item.status;
+    // A rating that came from the show's seasons is rebuilt from them below,
+    // rather than restored as one you typed.
+    const fromSeasons =
+      own?.personalRatingManual === false && Boolean(item.seasons?.length);
+    const personalRating = fromSeasons
+      ? null
+      : own?.personalRating !== undefined
+        ? own.personalRating
+        : item.personalRating;
     try {
       const input = mediaFormInputFromCsvRow({
         title: item.title ?? "",
         mediaType: item.mediaType ?? "",
-        status: item.status ?? "UNTRACKED",
+        status: status ?? "UNTRACKED",
+        isFavorite: own?.isFavorite ? "yes" : "",
         releaseDate: item.releaseDate
           ? String(item.releaseDate).slice(0, 10)
           : "",
-        personalRating:
-          item.personalRating == null ? "" : String(item.personalRating),
+        personalRating: personalRating == null ? "" : String(personalRating),
         description: item.description ?? "",
         externalUrl: item.externalUrl ?? "",
         genres:
@@ -768,6 +808,10 @@ export async function importJsonExport(
         mediaIndex,
       );
       await writeImportedRelations(media.id, input, isNew, importer);
+      if (input.mediaType === "TV_SHOW" && item.seasons?.length) {
+        await importSeasonState(userId, media.id, item.seasons, isNew);
+        if (fromSeasons) await rollupShowForUser(userId, media.id);
+      }
       await recomputeMediaScores(media.id, userId);
       importedCount += 1;
     } catch (error) {
@@ -803,7 +847,11 @@ function formatDate(value: Date | null) {
 }
 
 function creditNames(
-  credits: Array<{ role: string; order: number; contributor: { name: string } }>,
+  credits: Array<{
+    role: string;
+    order: number;
+    contributor: { name: string };
+  }>,
   role: string,
 ) {
   return credits
@@ -1012,7 +1060,9 @@ async function upsertUserMediaWithStrategy(
   });
   const incoming = userMediaMutationData(input);
   const status =
-    existing && existing.status !== "UNTRACKED" ? existing.status : incoming.status;
+    existing && existing.status !== "UNTRACKED"
+      ? existing.status
+      : incoming.status;
   // Fill a blank completion date only; a date the user set, or an explicit
   // "not sure", is theirs to keep.
   const completedAt =
@@ -1024,11 +1074,15 @@ async function upsertUserMediaWithStrategy(
       : undefined;
   const data = {
     status,
-    personalRating:
-      existing && existing.personalRating != null
-        ? existing.personalRating
-        : incoming.personalRating,
-    isFavorite: existing ? existing.isFavorite || incoming.isFavorite : incoming.isFavorite,
+    // Fill a blank rating only. Writing the existing one back would stamp it
+    // as typed (`withManualRatingFlag`) and freeze a season average.
+    ...(existing?.personalRating == null &&
+    incoming.personalRating !== undefined
+      ? { personalRating: incoming.personalRating }
+      : {}),
+    isFavorite: existing
+      ? existing.isFavorite || incoming.isFavorite
+      : incoming.isFavorite,
     ...(completedAt ? { completedAt } : {}),
   };
   await upsertUserMedia(userId, mediaId, data, tx);
@@ -1100,9 +1154,7 @@ async function findExistingImportedMedia(
   const strict = candidates.find((item) => isCompatibleTitleMatch(input, item));
   if (strict) return strict;
 
-  const fuzzy = candidates.find((item) =>
-    isSubtitleTolerantMatch(input, item),
-  );
+  const fuzzy = candidates.find((item) => isSubtitleTolerantMatch(input, item));
   if (fuzzy) {
     console.log(
       `[import] fuzzy title match: "${input.title}" → "${fuzzy.title}" (year ${mediaReleaseYear(input.releaseDate)})`,

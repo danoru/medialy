@@ -2,6 +2,7 @@
 
 import { MATCH_MEANING } from "@/lib/score-display";
 import type { SeasonView } from "@/lib/db/seasons";
+import type { SeasonTrackingView } from "@/lib/db/season-tracking";
 import { SeasonsList } from "@/components/media/SeasonsList";
 import type { MedialyScoreWithRank } from "@/lib/db/canon";
 import ArchiveRoundedIcon from "@mui/icons-material/ArchiveRounded";
@@ -20,6 +21,7 @@ import TvRoundedIcon from "@mui/icons-material/TvRounded";
 import type { CreditRole, MediaStatus, MediaType } from "@prisma/client";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Fragment, type ReactElement, type ReactNode } from "react";
 import {
   Box,
@@ -71,6 +73,7 @@ import type {
 } from "@/components/media/MediaConnectionsPanel";
 import {
   availableStatuses,
+  caughtUpLabel,
   experiencedWord,
   statusLabel,
 } from "@/lib/status-labels";
@@ -157,6 +160,7 @@ export function MediaDetailView({
   releaseEvents,
   seasons = [],
   seasonsAsOf,
+  seasonTracking,
   userId,
 }: {
   /** Your record with each credited person, keyed by contributor id. */
@@ -171,6 +175,8 @@ export function MediaDetailView({
   seasons?: SeasonView[];
   /** UTC-midnight ISO "today" the server rendered with; see `SeasonsList`. */
   seasonsAsOf?: string;
+  /** The viewer's own season state; only for a signed-in viewer of a show. */
+  seasonTracking?: SeasonTrackingView;
   userId: string | null;
 }) {
   const comparisons = [
@@ -296,7 +302,11 @@ export function MediaDetailView({
             <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.7 }}>
               <MediaTypeChip mediaType={item.mediaType} />
               {userId ? (
-                <StatusChip mediaType={item.mediaType} status={item.status} />
+                <StatusChip
+                  mediaType={item.mediaType}
+                  newSeason={seasonTracking?.newSeason ?? null}
+                  status={item.status}
+                />
               ) : null}
               {userId && item.isFavorite ? (
                 <GlassChip icon={<StarRoundedIcon />} label="Favorite" warm />
@@ -359,7 +369,12 @@ export function MediaDetailView({
 
             {item.matchSummary && userId ? (
               <Box sx={matchPanelSx}>
-                <Tooltip arrow enterTouchDelay={0} placement="top" title={MATCH_MEANING}>
+                <Tooltip
+                  arrow
+                  enterTouchDelay={0}
+                  placement="top"
+                  title={MATCH_MEANING}
+                >
                   <Stack
                     aria-label={`Medialy Match ${item.matchSummary.score}%. ${MATCH_MEANING}`}
                     spacing={0.5}
@@ -396,6 +411,9 @@ export function MediaDetailView({
 
             {userId ? (
               <ActionRow
+                // Season writes change the show's status and rating on the
+                // server; remount so these controls start from the new values.
+                key={`${item.status}-${item.personalRating}-${String(item.completedAt)}`}
                 completedAt={item.completedAt}
                 completedAtAction={setMediaCompletedAt.bind(null, item.id)}
                 completedAtUnsure={item.completedAtUnsure}
@@ -406,6 +424,7 @@ export function MediaDetailView({
                 mediaType={item.mediaType}
                 personalRating={item.personalRating}
                 ratingAction={updateMediaRating.bind(null, item.id)}
+                seasonTracking={seasons.length > 0 ? seasonTracking : undefined}
                 status={item.status}
                 statusAction={updateMediaStatus.bind(null, item.id)}
                 title={item.title}
@@ -563,8 +582,10 @@ export function MediaDetailView({
               <Box>
                 <SectionTitle>Seasons</SectionTitle>
                 <SeasonsList
+                  mediaId={item.id}
                   seasons={seasons}
                   today={seasonsAsOf ?? new Date().toISOString()}
+                  tracking={seasonTracking?.bySeason}
                 />
               </Box>
             ) : null}
@@ -943,6 +964,7 @@ function ActionRow({
   mediaType,
   personalRating,
   ratingAction,
+  seasonTracking,
   status,
   statusAction,
   title,
@@ -957,10 +979,12 @@ function ActionRow({
   mediaType: MediaType;
   personalRating: number | null;
   ratingAction: (formData: FormData) => Promise<RateResult>;
+  seasonTracking?: SeasonTrackingView;
   status: MediaStatus;
   statusAction: (formData: FormData) => void | Promise<void>;
   title: string;
 }) {
+  const router = useRouter();
   const [, startTransition] = useTransition();
   const [watched, setWatched] = useState(status === "COMPLETED");
   const [selectedStatus, setSelectedStatus] = useState<MediaStatus>(status);
@@ -1043,10 +1067,19 @@ function ActionRow({
       <StarRating
         mediaId={mediaId}
         mediaType={mediaType}
+        // The season note under the stars compares against this rating.
+        onSaved={seasonTracking ? () => router.refresh() : undefined}
         personalRating={personalRating}
         rateAction={ratingAction}
         title={title}
       />
+      {seasonTracking ? (
+        <SeasonRatingNote
+          personalRating={personalRating}
+          ratingAction={ratingAction}
+          tracking={seasonTracking}
+        />
+      ) : null}
 
       <Box action={statusAction} component="form" ref={statusFormRef}>
         <TextField
@@ -1136,6 +1169,63 @@ function ActionRow({
           </Typography>
         </Box>
       ) : null}
+    </Stack>
+  );
+}
+
+/**
+ * Under a show's stars: where the rating comes from. A rating set on the show
+ * wins everywhere; when it's half a star or more off the season average, say
+ * so and offer to use the average instead (which clears the show's own rating).
+ */
+function SeasonRatingNote({
+  personalRating,
+  ratingAction,
+  tracking,
+}: {
+  personalRating: number | null;
+  ratingAction: (formData: FormData) => Promise<RateResult>;
+  tracking: SeasonTrackingView;
+}) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const average = tracking.seasonAverage;
+  if (average == null) return null;
+  const averageLabel = average.toFixed(1).replace(/\.0$/, "");
+
+  if (!tracking.ratingIsManual) {
+    return (
+      <Typography color="text.secondary" sx={{ mt: -1 }} variant="body2">
+        Season average
+      </Typography>
+    );
+  }
+  if (personalRating == null || Math.abs(personalRating - average) < 1) {
+    return null;
+  }
+  return (
+    <Stack
+      direction="row"
+      sx={{ alignItems: "center", flexWrap: "wrap", gap: 1, mt: -1 }}
+    >
+      <Typography color="text.secondary" variant="body2">
+        You rated this show {personalRating}/10, but your seasons average{" "}
+        {averageLabel}.
+      </Typography>
+      <Button
+        disabled={pending}
+        onClick={() =>
+          startTransition(async () => {
+            const formData = new FormData();
+            formData.set("personalRating", "");
+            await ratingAction(formData);
+            router.refresh();
+          })
+        }
+        size="small"
+      >
+        Use season average
+      </Button>
     </Stack>
   );
 }
@@ -1237,17 +1327,22 @@ function GlassChip({
 
 function StatusChip({
   mediaType,
+  newSeason,
   status,
 }: {
   mediaType: MediaType;
+  /** A finished show with a later season out: "Caught up · Season 3 out". */
+  newSeason: number | null;
   status: MediaStatus;
 }) {
   const isCompleted = status === "COMPLETED";
   return (
     <GlassChip
       icon={isCompleted ? <CheckCircleRoundedIcon /> : undefined}
-      label={statusLabel(status, mediaType)}
-      success={isCompleted}
+      label={
+        newSeason ? caughtUpLabel(newSeason) : statusLabel(status, mediaType)
+      }
+      success={isCompleted && !newSeason}
     />
   );
 }

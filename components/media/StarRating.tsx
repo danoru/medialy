@@ -44,7 +44,9 @@ export function StarRating({
   mediaType,
   personalRating,
   rateAction,
+  onSaved,
   readOnly = false,
+  restoreStatus,
   size = "medium",
   title,
 }: {
@@ -52,9 +54,14 @@ export function StarRating({
   mediaType?: MediaType | null;
   personalRating: number | null;
   rateAction: RateAction;
+  /** Runs after a rating saves, for pages whose other parts depend on it. */
+  onSaved?: () => void;
   /** Signed-out viewers see the stars but can't tap them — the write would
    *  fail server-side, so don't pretend it's interactive. */
   readOnly?: boolean;
+  /** What Undo calls after a rating marked the item watched. Defaults to the
+   *  title's own status; a season passes its own. */
+  restoreStatus?: (status: MediaStatus) => Promise<unknown>;
   size?: "medium" | "small";
   title: string;
 }) {
@@ -75,7 +82,19 @@ export function StarRating({
 
       try {
         const result = await rateAction(formData);
-        showToast(toastForResult(result, mediaId, mediaType, setMediaStatus));
+        // The server can answer with a different rating than the one tapped:
+        // clearing a show's stars falls back to its season average.
+        setRating(
+          result.personalRating == null ? null : result.personalRating / 2,
+        );
+        showToast(
+          toastForResult(
+            result,
+            mediaType,
+            restoreStatus ?? ((status) => setMediaStatus(mediaId, status)),
+          ),
+        );
+        onSaved?.();
       } catch {
         setRating(previous); // roll back the optimistic update
         showToast({ message: "Couldn't save that rating.", severity: "error" });
@@ -98,8 +117,7 @@ export function StarRating({
     if (next !== rating) handleChange(next);
   };
 
-  const fontSize =
-    size === "small" ? { xs: 32, md: 26 } : { xs: 40, md: 32 };
+  const fontSize = size === "small" ? { xs: 32, md: 26 } : { xs: 40, md: 32 };
   const valueText = rating == null ? "Not rated" : `${rating} stars`;
 
   return (
@@ -243,10 +261,15 @@ function starLayerSx(color: string) {
 
 function toastForResult(
   result: RateResult,
-  mediaId: string,
   mediaType: MediaType | null | undefined,
-  restore: (id: string, status: MediaStatus) => Promise<void>,
+  restore: (status: MediaStatus) => Promise<unknown>,
 ) {
+  if (result.fromSeasons && result.personalRating != null) {
+    return {
+      message: `Using your season average, ${result.personalRating}/10.`,
+      severity: "success" as const,
+    };
+  }
   if (result.personalRating == null) {
     return { message: "Rating cleared.", severity: "success" as const };
   }
@@ -265,7 +288,7 @@ function toastForResult(
     action: {
       label: "Undo",
       onClick: () => {
-        void restore(mediaId, result.previousStatus);
+        void restore(result.previousStatus);
       },
     },
   };

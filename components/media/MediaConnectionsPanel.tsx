@@ -3,6 +3,7 @@
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import EditRoundedIcon from "@mui/icons-material/EditRounded";
 import {
+  Alert,
   Autocomplete,
   Box,
   Button,
@@ -21,6 +22,12 @@ import { useState, useTransition } from "react";
 import { formatMediaType } from "@/lib/format";
 import { calendarIsoDate, formatCalendarDate } from "@/lib/date-labels";
 import type { SeasonView } from "@/lib/db/seasons";
+import {
+  criticSummary,
+  SEASON_CRITIC_SOURCES,
+  type SeasonCriticScores,
+  type SeasonCriticSource,
+} from "@/lib/seasons";
 import {
   RELATION_FORWARD_LABEL,
   RELATION_INVERSE_LABEL,
@@ -86,6 +93,11 @@ export function MediaConnectionsPanel({
   const storedNumbers = new Set(
     (initialSeasons ?? []).map((season) => season.number),
   );
+  // Removing a season deletes everyone's progress and rating for it on save.
+  const trackedRemovals = (initialSeasons ?? []).filter(
+    (season) =>
+      removedSeasons.has(season.number) && (season.trackedBy ?? 0) > 0,
+  );
 
   const hasAny =
     relations.length > 0 || events.length > 0 || seasons.length > 0;
@@ -133,6 +145,9 @@ export function MediaConnectionsPanel({
                   title: season.title,
                   airDate: season.airDate,
                   episodeCount: season.episodeCount,
+                  ...(season.criticScores
+                    ? { criticScores: season.criticScores }
+                    : {}),
                 })),
             )}
           />
@@ -176,6 +191,20 @@ export function MediaConnectionsPanel({
             }}
             seasons={seasons}
           />
+          {trackedRemovals.length > 0 ? (
+            <Alert severity="warning">
+              {trackedRemovals
+                .map(
+                  (season) =>
+                    `Season ${season.number} is tracked by ${season.trackedBy} ${
+                      season.trackedBy === 1 ? "person" : "people"
+                    }.`,
+                )
+                .join(" ")}{" "}
+              Saving deletes their status and rating for{" "}
+              {trackedRemovals.length === 1 ? "it" : "them"}.
+            </Alert>
+          ) : null}
           <Divider />
         </>
       ) : null}
@@ -573,6 +602,11 @@ function SeasonsSection({
                     {season.episodeCount} ep
                   </Typography>
                 ) : null}
+                {criticSummary(season.criticScores) ? (
+                  <Typography color="text.secondary" variant="body2">
+                    {criticSummary(season.criticScores)}
+                  </Typography>
+                ) : null}
                 <Typography
                   color="text.secondary"
                   sx={{ ml: "auto", whiteSpace: "nowrap" }}
@@ -655,6 +689,22 @@ function SeasonFields({
   const [episodes, setEpisodes] = useState(
     initial.episodeCount ? String(initial.episodeCount) : "",
   );
+  const [critics, setCritics] = useState<Record<SeasonCriticSource, string>>(
+    () =>
+      Object.fromEntries(
+        SEASON_CRITIC_SOURCES.map((source) => [
+          source,
+          initial.criticScores?.[source] != null
+            ? String(initial.criticScores[source])
+            : "",
+        ]),
+      ) as Record<SeasonCriticSource, string>,
+  );
+  const criticValid = (value: string) =>
+    value === "" ||
+    (Number.isFinite(Number(value)) &&
+      Number(value) >= 0 &&
+      Number(value) <= 100);
 
   const parsedNumber = Number(number);
   const numberValid =
@@ -666,7 +716,19 @@ function SeasonFields({
 
   const save = () => {
     if (!numberValid) return;
+    if (
+      !SEASON_CRITIC_SOURCES.every((source) => criticValid(critics[source]))
+    ) {
+      return;
+    }
     onSave({
+      // Both sources travel: a blank field clears that season's score.
+      criticScores: Object.fromEntries(
+        SEASON_CRITIC_SOURCES.map((source) => [
+          source,
+          critics[source] === "" ? null : Number(critics[source]),
+        ]),
+      ) as SeasonCriticScores,
       number: parsedNumber,
       title: title.trim() || null,
       // Calendar dates are stored at UTC midnight (see lib/date-labels.ts).
@@ -682,7 +744,8 @@ function SeasonFields({
     <Stack
       direction={{ xs: "column", sm: "row" }}
       spacing={1}
-      sx={{ alignItems: { sm: "center" } }}
+      useFlexGap
+      sx={{ alignItems: { sm: "center" }, flexWrap: "wrap" }}
     >
       <TextField
         disabled={lockNumber}
@@ -718,6 +781,24 @@ function SeasonFields({
         type="number"
         value={episodes}
       />
+      {SEASON_CRITIC_SOURCES.map((source) => (
+        <TextField
+          error={!criticValid(critics[source])}
+          key={source}
+          label={source === "METACRITIC" ? "Metacritic" : "RT critics %"}
+          onChange={(event) =>
+            setCritics((current) => ({
+              ...current,
+              [source]: event.target.value,
+            }))
+          }
+          size="small"
+          slotProps={{ htmlInput: { min: 0, max: 100 } }}
+          sx={{ width: { sm: 120 } }}
+          type="number"
+          value={critics[source]}
+        />
+      ))}
       {/* type="button": staging must not submit the parent form. */}
       <Button
         disabled={!numberValid && !lockNumber}

@@ -28,7 +28,131 @@ export type SeasonInput = {
   airDate: string | null;
   episodeCount: number | null;
   posterUrl?: string | null;
+  /**
+   * Critic scores for this season, entered on the edit form. A source with a
+   * number sets it, `null` clears it, and a missing source is left alone.
+   * Absent entirely (as from the TMDB sync, which has none) touches nothing.
+   */
+  criticScores?: SeasonCriticScores;
 };
+
+/** The critic sources a season can carry, both on a 0–100 scale. */
+export const SEASON_CRITIC_SOURCES = [
+  "METACRITIC",
+  "ROTTEN_TOMATOES_CRITICS",
+] as const;
+export type SeasonCriticSource = (typeof SEASON_CRITIC_SOURCES)[number];
+export type SeasonCriticScores = Partial<
+  Record<SeasonCriticSource, number | null>
+>;
+
+export const SEASON_CRITIC_LABEL: Record<SeasonCriticSource, string> = {
+  METACRITIC: "Metacritic",
+  ROTTEN_TOMATOES_CRITICS: "Rotten Tomatoes",
+};
+
+function parseCriticScores(value: unknown): SeasonCriticScores | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const scores: SeasonCriticScores = {};
+  let any = false;
+  for (const source of SEASON_CRITIC_SOURCES) {
+    if (!(source in record)) continue;
+    const raw = record[source];
+    if (raw === null || raw === "") {
+      scores[source] = null;
+      any = true;
+      continue;
+    }
+    const score = Number(raw);
+    if (Number.isFinite(score) && score >= 0 && score <= 100) {
+      scores[source] = score;
+      any = true;
+    }
+  }
+  return any ? scores : undefined;
+}
+
+/** "MC 84 · RT 96%", or "" when the season has no critic scores. */
+export function criticSummary(scores: SeasonCriticScores | undefined): string {
+  if (!scores) return "";
+  const parts: string[] = [];
+  if (scores.METACRITIC != null) parts.push(`MC ${scores.METACRITIC}`);
+  if (scores.ROTTEN_TOMATOES_CRITICS != null) {
+    parts.push(`RT ${scores.ROTTEN_TOMATOES_CRITICS}%`);
+  }
+  return parts.join(" · ");
+}
+
+/**
+ * A show's critic score for one source, derived from its seasons: the mean of
+ * the scored seasons weighted by episode count (1 when unknown), rounded to a
+ * whole point. `null` when no season has a score for it.
+ */
+export function deriveSeriesCriticScore(
+  seasons: Array<{ episodeCount: number | null; score: number | null }>,
+): number | null {
+  let total = 0;
+  let weights = 0;
+  for (const season of seasons) {
+    if (season.score == null) continue;
+    const weight =
+      season.episodeCount && season.episodeCount > 0 ? season.episodeCount : 1;
+    total += season.score * weight;
+    weights += weight;
+  }
+  return weights === 0 ? null : Math.round(total / weights);
+}
+
+/** Marks a show-level `ExternalRating` as derived from its seasons. */
+export const DERIVED_FROM_SEASONS_JSON = JSON.stringify({
+  derivedFromSeasons: true,
+});
+
+export function isDerivedFromSeasons(metadataJson: string | null | undefined) {
+  if (!metadataJson) return false;
+  try {
+    const parsed = JSON.parse(metadataJson) as unknown;
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      (parsed as Record<string, unknown>).derivedFromSeasons === true
+    );
+  } catch {
+    return false;
+  }
+}
+
+export type DerivedScoreWrite =
+  | { source: SeasonCriticSource; action: "upsert"; score: number }
+  | { source: SeasonCriticSource; action: "delete" };
+
+/**
+ * What to do to a show's own score for each season source. A score entered
+ * on the show itself (not marked derived) is never touched. A derived one
+ * follows its seasons, and goes when no season is scored any more.
+ */
+export function planDerivedSeriesScores(
+  existing: Array<{
+    source: string;
+    score: number;
+    metadataJson: string | null;
+  }>,
+  derived: Partial<Record<SeasonCriticSource, number | null>>,
+): DerivedScoreWrite[] {
+  const writes: DerivedScoreWrite[] = [];
+  for (const source of SEASON_CRITIC_SOURCES) {
+    const current = existing.find((row) => row.source === source);
+    if (current && !isDerivedFromSeasons(current.metadataJson)) continue;
+    const next = derived[source] ?? null;
+    if (next == null) {
+      if (current) writes.push({ source, action: "delete" });
+    } else if (!current || current.score !== next) {
+      writes.push({ source, action: "upsert", score: next });
+    }
+  }
+  return writes;
+}
 
 /** The stored fields a reconcile compares against. */
 export type StoredSeason = {
@@ -313,7 +437,9 @@ export function parseStagedSeasons(
       if (!Number.isNaN(date.getTime())) airDate = date.toISOString();
     }
     const episodes = Number(record.episodeCount);
+    const criticScores = parseCriticScores(record.criticScores);
     seasons.push({
+      ...(criticScores ? { criticScores } : {}),
       number: record.number,
       title:
         typeof record.title === "string" && record.title.trim()

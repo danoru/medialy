@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  criticSummary,
+  DERIVED_FROM_SEASONS_JSON,
+  deriveSeriesCriticScore,
   parseStagedSeasons,
+  planDerivedSeriesScores,
   planFormSeasonChanges,
   planSyncSeasonChanges,
   seasonLabel,
@@ -285,5 +289,86 @@ describe("labels and ids", () => {
     expect(tvmazeIdFromUrl("https://www.tvmaze.com/shows/1371/fargo")).toBe(
       "1371",
     );
+  });
+});
+
+describe("season critic scores", () => {
+  it("parses scores from the staged form JSON: numbers set, null clears, junk is dropped", () => {
+    const [season] = parseStagedSeasons(
+      JSON.stringify([
+        {
+          number: 2,
+          title: null,
+          airDate: null,
+          episodeCount: 8,
+          criticScores: {
+            METACRITIC: 84,
+            ROTTEN_TOMATOES_CRITICS: null,
+            IMDB: 9,
+          },
+        },
+      ]),
+    )!;
+    expect(season.criticScores).toEqual({
+      METACRITIC: 84,
+      ROTTEN_TOMATOES_CRITICS: null,
+    });
+  });
+
+  it("leaves criticScores off when none were sent", () => {
+    const [season] = parseStagedSeasons(
+      JSON.stringify([
+        { number: 1, title: null, airDate: null, episodeCount: null },
+      ]),
+    )!;
+    expect(season.criticScores).toBeUndefined();
+  });
+
+  it("derives a show score weighted by episodes", () => {
+    expect(
+      deriveSeriesCriticScore([
+        { episodeCount: 10, score: 90 },
+        { episodeCount: 5, score: 60 },
+        { episodeCount: 8, score: null },
+      ]),
+    ).toBe(80);
+    expect(
+      deriveSeriesCriticScore([{ episodeCount: 3, score: null }]),
+    ).toBeNull();
+  });
+
+  it("never touches a score entered on the show, and follows the seasons otherwise", () => {
+    const derived = DERIVED_FROM_SEASONS_JSON;
+    expect(
+      planDerivedSeriesScores(
+        [
+          { source: "METACRITIC", score: 70, metadataJson: null },
+          {
+            source: "ROTTEN_TOMATOES_CRITICS",
+            score: 88,
+            metadataJson: derived,
+          },
+        ],
+        { METACRITIC: 90, ROTTEN_TOMATOES_CRITICS: 91 },
+      ),
+    ).toEqual([
+      { source: "ROTTEN_TOMATOES_CRITICS", action: "upsert", score: 91 },
+    ]);
+    expect(
+      planDerivedSeriesScores(
+        [{ source: "METACRITIC", score: 70, metadataJson: derived }],
+        { METACRITIC: null },
+      ),
+    ).toEqual([{ source: "METACRITIC", action: "delete" }]);
+    expect(planDerivedSeriesScores([], { METACRITIC: 75 })).toEqual([
+      { source: "METACRITIC", action: "upsert", score: 75 },
+    ]);
+  });
+
+  it("summarises a season's scores", () => {
+    expect(criticSummary({ METACRITIC: 84, ROTTEN_TOMATOES_CRITICS: 96 })).toBe(
+      "MC 84 · RT 96%",
+    );
+    expect(criticSummary(undefined)).toBe("");
   });
 });

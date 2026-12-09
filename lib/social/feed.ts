@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { visibleMediaTypeFilter } from "@/lib/media-types";
 import { getFollowingIds, getUserProfiles } from "@/lib/social/follows";
+import { getFinishedSeasons } from "@/lib/db/season-activity";
 
 /**
  * Activity feed for the viewer: most recent public actions (completions and
@@ -19,6 +20,8 @@ export type ActivityFeedItem = {
   mediaPosterUrl: string | null;
   kind: "completed" | "rated";
   rating: number | null;
+  /** The show's latest change was finishing this season. */
+  finishedSeason: number | null;
   occurredAt: Date;
 };
 
@@ -44,13 +47,16 @@ export async function getActivityFeed(
       status: true,
       personalRating: true,
       updatedAt: true,
-      media: { select: { title: true, posterUrl: true } },
+      media: { select: { title: true, posterUrl: true, mediaType: true } },
     },
     orderBy: { updatedAt: "desc" },
     take: limit,
   });
 
-  const profiles = await getUserProfiles(rows.map((row) => row.userId));
+  const [profiles, finishedSeasons] = await Promise.all([
+    getUserProfiles(rows.map((row) => row.userId)),
+    getFinishedSeasons(rows.filter((row) => row.media.mediaType === "TV_SHOW")),
+  ]);
 
   return rows.map((row) => {
     const profile = profiles.get(row.userId);
@@ -65,6 +71,8 @@ export async function getActivityFeed(
       mediaPosterUrl: row.media.posterUrl,
       kind: row.status === "COMPLETED" ? "completed" : "rated",
       rating: row.personalRating,
+      finishedSeason:
+        finishedSeasons.get(`${row.userId}:${row.mediaId}`) ?? null,
       occurredAt: row.updatedAt,
     };
   });

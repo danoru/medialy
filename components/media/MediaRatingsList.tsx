@@ -9,13 +9,15 @@ import { PosterThumb } from "@/components/media/PosterCard";
 import { StarRating } from "@/components/media/StarRating";
 import { formatMediaType } from "@/lib/format";
 import { mediaAccent } from "@/lib/media-ui-helpers";
-import { statusLabel } from "@/lib/status-labels";
+import { caughtUpLabel, statusLabel } from "@/lib/status-labels";
 
 export type MediaRatingsListItem = {
   id: string;
   title: string;
   mediaType: MediaType;
   status: MediaStatus;
+  /** Finished show with this season out since; shown in place of "Watched". */
+  newSeason?: number | null;
   personalRating: number | null;
   computedPersonalScore: number | null;
   computedConsensusScore: number | null;
@@ -99,7 +101,11 @@ export function MediaRatingsList({
                 <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.5 }}>
                   <Chip label={formatMediaType(item.mediaType)} size="small" />
                   <Chip
-                    label={statusLabel(item.status, item.mediaType)}
+                    label={
+                      item.newSeason
+                        ? caughtUpLabel(item.newSeason)
+                        : statusLabel(item.status, item.mediaType)
+                    }
                     size="small"
                     variant="outlined"
                   />
@@ -121,7 +127,12 @@ export function MediaRatingsList({
               {item.tags.length > 0 ? (
                 <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.5 }}>
                   {item.tags.slice(0, 3).map((tag) => (
-                    <Chip key={tag} label={tag} size="small" variant="outlined" />
+                    <Chip
+                      key={tag}
+                      label={tag}
+                      size="small"
+                      variant="outlined"
+                    />
                   ))}
                 </Stack>
               ) : null}
@@ -134,7 +145,10 @@ export function MediaRatingsList({
                 label="Personal"
                 value={item.computedPersonalScore}
               />
-              <ScoreCell label="Consensus" value={item.computedConsensusScore} />
+              <ScoreCell
+                label="Consensus"
+                value={item.computedConsensusScore}
+              />
             </Stack>
 
             {/* Rating — tap to save */}

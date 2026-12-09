@@ -32,12 +32,17 @@ import { UserAvatar } from "@/components/social/UserAvatar";
 import { releaseYearLabel } from "@/lib/date-labels";
 import { formatMediaType } from "@/lib/format";
 import { mediaAccent, shortMediaTypeLabel } from "@/lib/media-ui-helpers";
-import { relativeLabel, type ProfileActivity, type ProfileTile } from "@/lib/profile";
+import {
+  relativeLabel,
+  type ProfileActivity,
+  type ProfileTile,
+} from "@/lib/profile";
 import { statusLabel } from "@/lib/status-labels";
 import type { ProfileData, ProfileTypeSection } from "@/lib/db/profile";
 
-const NUMBER_FONT = (theme: { typography: { statValue: { fontFamily?: string } } }) =>
-  theme.typography.statValue.fontFamily;
+const NUMBER_FONT = (theme: {
+  typography: { statValue: { fontFamily?: string } };
+}) => theme.typography.statValue.fontFamily;
 
 export function ProfileClient({
   data,
@@ -71,7 +76,11 @@ export function ProfileClient({
     <Stack spacing={2.5}>
       <Stack
         direction={{ xs: "column", sm: "row" }}
-        sx={{ alignItems: { sm: "center" }, gap: 1.5, justifyContent: "space-between" }}
+        sx={{
+          alignItems: { sm: "center" },
+          gap: 1.5,
+          justifyContent: "space-between",
+        }}
       >
         <Typography variant="eyebrow">Profile</Typography>
         <Stack direction="row" sx={{ alignItems: "center", gap: 1.5 }}>
@@ -113,11 +122,7 @@ export function ProfileClient({
               }}
             >
               {section.favorites.map((item) => (
-                <PosterTile
-                  item={item}
-                  key={item.id}
-                  meta={yearMeta(item)}
-                />
+                <PosterTile item={item} key={item.id} meta={yearMeta(item)} />
               ))}
             </Box>
           ) : (
@@ -200,9 +205,7 @@ export function ProfileClient({
                 ))}
               </Box>
             ) : (
-              <EmptyHint
-                text={`Rate ${typePlural} to build your ranking.`}
-              />
+              <EmptyHint text={`Rate ${typePlural} to build your ranking.`} />
             )}
           </DashboardSection>
         </Box>
@@ -355,7 +358,9 @@ function Marquee({
             score={hero.score}
           />
         ) : (
-          <Typography sx={{ color: MARQUEE_MUTED, fontSize: "0.875rem", maxWidth: 260 }}>
+          <Typography
+            sx={{ color: MARQUEE_MUTED, fontSize: "0.875rem", maxWidth: 260 }}
+          >
             Rate a few {formatMediaType(mediaType).toLowerCase()} titles and
             your №1 takes over this banner.
           </Typography>
@@ -364,7 +369,10 @@ function Marquee({
       mediaType={mediaType}
       posterUrl={hero?.media.posterUrl}
     >
-      <Stack direction="row" sx={{ alignItems: "flex-end", gap: 2.5, minWidth: 0 }}>
+      <Stack
+        direction="row"
+        sx={{ alignItems: "flex-end", gap: 2.5, minWidth: 0 }}
+      >
         <UserAvatar
           avatarColor={user.avatarColor}
           displayName={user.displayName}
@@ -373,7 +381,9 @@ function Marquee({
         />
         <Box sx={{ minWidth: 0 }}>
           <MarqueeTitle>{user.displayName}</MarqueeTitle>
-          <Typography sx={{ color: MARQUEE_MUTED, fontSize: "0.875rem", mt: 0.75 }}>
+          <Typography
+            sx={{ color: MARQUEE_MUTED, fontSize: "0.875rem", mt: 0.75 }}
+          >
             On Medialy since {user.memberSince} ·{" "}
             <FriendsLink>{friends.followingCount} following</FriendsLink> ·{" "}
             <FriendsLink>{friends.followersCount} followers</FriendsLink>
@@ -447,7 +457,9 @@ function ActivityRow({
             </>
           ) : event.kind === "completed" ? (
             <>
-              Finished <MediaTitleLink item={event.media} />
+              Finished{" "}
+              {event.finishedSeason ? `season ${event.finishedSeason} of ` : ""}
+              <MediaTitleLink item={event.media} />
             </>
           ) : (
             <>
@@ -482,7 +494,10 @@ function RatingHistogram({
   const modeIndex = ratings.buckets.indexOf(max);
   return (
     <Stack sx={{ flex: 1 }}>
-      <Stack direction="row" sx={{ alignItems: "baseline", gap: 1.25, mb: 1.75 }}>
+      <Stack
+        direction="row"
+        sx={{ alignItems: "baseline", gap: 1.25, mb: 1.75 }}
+      >
         <Typography
           sx={{
             fontFamily: NUMBER_FONT,
@@ -588,18 +603,31 @@ function TastePanel({ taste }: { taste: ProfileData["taste"] }) {
         </Typography>
         {taste.lenses.slice(0, 5).map((lens, index) => (
           <Box key={lens.label}>
-            <Stack direction="row" sx={{ justifyContent: "space-between", mb: 0.4 }}>
+            <Stack
+              direction="row"
+              sx={{ justifyContent: "space-between", mb: 0.4 }}
+            >
               <Typography sx={{ fontSize: "0.875rem", fontWeight: 600 }}>
                 {lens.label}
               </Typography>
-              <Typography color="text.secondary" sx={{ fontSize: "0.875rem", fontWeight: 600 }}>
+              <Typography
+                color="text.secondary"
+                sx={{ fontSize: "0.875rem", fontWeight: 600 }}
+              >
                 {lens.share}%
               </Typography>
             </Stack>
-            <Box sx={{ bgcolor: alpha("#F4EEFA", 0.08), borderRadius: 3, height: 6 }}>
+            <Box
+              sx={{
+                bgcolor: alpha("#F4EEFA", 0.08),
+                borderRadius: 3,
+                height: 6,
+              }}
+            >
               <Box
                 sx={{
-                  bgcolor: index === 0 ? "text.secondary" : alpha("#F4EEFA", 0.36),
+                  bgcolor:
+                    index === 0 ? "text.secondary" : alpha("#F4EEFA", 0.36),
                   borderRadius: 3,
                   height: "100%",
                   width: `${Math.max(4, (lens.count / strongest) * 100)}%`,
@@ -619,11 +647,17 @@ function TastePanel({ taste }: { taste: ProfileData["taste"] }) {
             ? ` across ${taste.mediaMix.length} types.`
             : "."}
         </Typography>
-        <Stack direction="row" sx={{ borderRadius: 4, gap: "2px", height: 8, overflow: "hidden" }}>
+        <Stack
+          direction="row"
+          sx={{ borderRadius: 4, gap: "2px", height: 8, overflow: "hidden" }}
+        >
           {taste.mediaMix.map((entry) => (
             <Box
               key={entry.mediaType}
-              sx={{ bgcolor: mediaAccent(entry.mediaType), width: `${entry.share}%` }}
+              sx={{
+                bgcolor: mediaAccent(entry.mediaType),
+                width: `${entry.share}%`,
+              }}
             />
           ))}
         </Stack>
@@ -632,7 +666,12 @@ function TastePanel({ taste }: { taste: ProfileData["taste"] }) {
             <Stack
               direction="row"
               key={entry.mediaType}
-              sx={{ alignItems: "center", fontSize: "0.875rem", fontWeight: 600, gap: 1 }}
+              sx={{
+                alignItems: "center",
+                fontSize: "0.875rem",
+                fontWeight: 600,
+                gap: 1,
+              }}
             >
               <Box
                 sx={{
@@ -663,7 +702,9 @@ function TastePanel({ taste }: { taste: ProfileData["taste"] }) {
 
 function FriendsPanel({ friends }: { friends: ProfileData["friends"] }) {
   if (!friends.followingCount && !friends.followersCount) {
-    return <EmptyHint text="Follow other Medialy users to see taste overlap." />;
+    return (
+      <EmptyHint text="Follow other Medialy users to see taste overlap." />
+    );
   }
   return (
     <Stack spacing={1.75} sx={{ flex: 1, justifyContent: "center" }}>
@@ -692,14 +733,19 @@ function FriendsPanel({ friends }: { friends: ProfileData["friends"] }) {
                 {friends.topMatch.displayName}
               </Typography>
               <Typography
-                sx={{ color: "success.main", fontSize: "0.875rem", fontWeight: 600 }}
+                sx={{
+                  color: "success.main",
+                  fontSize: "0.875rem",
+                  fontWeight: 600,
+                }}
               >
                 {friends.topMatch.compatibilityScore}% match
               </Typography>
             </Stack>
             <Typography color="text.secondary" sx={{ fontSize: "0.875rem" }}>
               Your closest taste match · {friends.topMatch.overlapCount}{" "}
-              {friends.topMatch.overlapCount === 1 ? "title" : "titles"} in common
+              {friends.topMatch.overlapCount === 1 ? "title" : "titles"} in
+              common
             </Typography>
           </Box>
           <Button
@@ -717,7 +763,10 @@ function FriendsPanel({ friends }: { friends: ProfileData["friends"] }) {
           closest match.
         </Typography>
       )}
-      <Stack direction="row" sx={{ alignItems: "center", flexWrap: "wrap", gap: 1.5 }}>
+      <Stack
+        direction="row"
+        sx={{ alignItems: "center", flexWrap: "wrap", gap: 1.5 }}
+      >
         <Stack direction="row" sx={{ gap: 1 }}>
           {friends.following.map((profile) => (
             <Box
@@ -742,7 +791,8 @@ function FriendsPanel({ friends }: { friends: ProfileData["friends"] }) {
               sx={{
                 alignItems: "center",
                 bgcolor: (theme) => alpha(theme.palette.primary.main, 0.14),
-                border: (theme) => `1px solid ${alpha(theme.palette.primary.main, 0.32)}`,
+                border: (theme) =>
+                  `1px solid ${alpha(theme.palette.primary.main, 0.32)}`,
                 borderRadius: "50%",
                 color: "primary.main",
                 display: "flex",

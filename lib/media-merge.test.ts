@@ -4,12 +4,15 @@ import {
   isDeliberateStatus,
   mergeStatus,
   mergeUserMediaFields,
+  mergeUserSeasonFields,
+  type MergeableUserSeason,
   type MergeableUserMedia,
 } from "@/lib/media-merge";
 
 const row = (over: Partial<MergeableUserMedia> = {}): MergeableUserMedia => ({
   status: "UNTRACKED",
   personalRating: null,
+  personalRatingManual: false,
   isFavorite: false,
   isArchived: false,
   ...over,
@@ -72,11 +75,16 @@ describe("mergeUserMediaFields", () => {
   it("takes the duplicate's rating when the survivor has none", () => {
     const merged = mergeUserMediaFields(
       row(),
-      row({ status: "COMPLETED", personalRating: 9 }),
+      row({
+        status: "COMPLETED",
+        personalRating: 9,
+        personalRatingManual: true,
+      }),
     );
     expect(merged).toEqual({
       status: "COMPLETED",
       personalRating: 9,
+      personalRatingManual: true,
       isFavorite: false,
       isArchived: false,
     });
@@ -149,5 +157,46 @@ describe("inheritableScalars", () => {
 
   it("ignores fields blank on both sides", () => {
     expect(inheritableScalars(scalars(), scalars())).toEqual({});
+  });
+});
+
+describe("mergeUserSeasonFields", () => {
+  const season = (
+    over: Partial<MergeableUserSeason> = {},
+  ): MergeableUserSeason => ({
+    status: "UNTRACKED",
+    rating: null,
+    completedAt: null,
+    completedAtUnsure: false,
+    ...over,
+  });
+
+  it("takes the duplicate's progress when the survivor's season is untouched", () => {
+    const watched = new Date("2025-01-02T00:00:00.000Z");
+    expect(
+      mergeUserSeasonFields(
+        season(),
+        season({ status: "COMPLETED", rating: 8, completedAt: watched }),
+      ),
+    ).toEqual({
+      status: "COMPLETED",
+      rating: 8,
+      completedAt: watched,
+      completedAtUnsure: false,
+    });
+  });
+
+  it("keeps the survivor's rating and drops a date that no longer fits the status", () => {
+    expect(
+      mergeUserSeasonFields(
+        season({ status: "IN_PROGRESS", rating: 6 }),
+        season({ status: "COMPLETED", rating: 9, completedAt: new Date() }),
+      ),
+    ).toEqual({
+      status: "IN_PROGRESS",
+      rating: 6,
+      completedAt: null,
+      completedAtUnsure: false,
+    });
   });
 });

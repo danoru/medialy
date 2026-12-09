@@ -41,15 +41,15 @@ model MediaItem {
   genres          MediaGenre[]
   tags            MediaTag[]
   credits         MediaCredit[]
-  comparisonsWon  PairwiseComparison[] @relation("Winner")
-  comparisonsLost PairwiseComparison[] @relation("Loser")
+  comparisonsWon  PairwiseComparison[]  @relation("Winner")
+  comparisonsLost PairwiseComparison[]  @relation("Loser")
   listItems       ListItem[]
   notes           Note[]
   externalRatings ExternalRating[]
   userMedia       UserMedia[]
   editSuggestions MediaEditSuggestion[]
-  relationsFrom   MediaRelation[]      @relation("RelationFrom")
-  relationsTo     MediaRelation[]      @relation("RelationTo")
+  relationsFrom   MediaRelation[]       @relation("RelationFrom")
+  relationsTo     MediaRelation[]       @relation("RelationTo")
   releaseEvents   MediaReleaseEvent[]
   seasons         MediaSeason[]
 
@@ -123,10 +123,54 @@ model MediaSeason {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  media MediaItem @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  media           MediaItem              @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  userSeasons     UserSeason[]
+  externalRatings SeasonExternalRating[]
 
   @@unique([mediaId, number])
   @@index([airDate])
+}
+
+/// A critic score for one season (Metacritic, Rotten Tomatoes). Its own table
+/// rather than a nullable season number on `ExternalRating`: that table's
+/// `@@unique([mediaId, source])` would need the column, and Postgres treats
+/// NULLs as distinct, which would break every series-level upsert. A show with
+/// no series score of its own gets an episode-weighted one derived from these
+/// (`metadataJson: {"derivedFromSeasons": true}` on its `ExternalRating`).
+model SeasonExternalRating {
+  id        String               @id @default(cuid())
+  seasonId  String
+  source    ExternalRatingSource
+  score     Float
+  scale     Float                @default(100)
+  sourceUrl String?
+  createdAt DateTime             @default(now())
+  updatedAt DateTime             @updatedAt
+
+  season MediaSeason @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, source])
+}
+
+/// One user's state for one season. Created lazily, like `UserMedia`. Season
+/// writes roll up into the show's `UserMedia` row (see `lib/season-rollup.ts`).
+model UserSeason {
+  id                String      @id @default(cuid())
+  userId            String
+  seasonId          String
+  status            MediaStatus @default(UNTRACKED)
+  rating            Float?
+  completedAt       DateTime?
+  completedAtUnsure Boolean     @default(false)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  season MediaSeason @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, seasonId])
+  @@index([userId])
+  @@index([seasonId])
 }
 
 /// Per-user state for a `MediaItem`. One row per `(userId, mediaId)` — created
@@ -138,6 +182,9 @@ model UserMedia {
   mediaId                 String
   status                  MediaStatus @default(UNTRACKED)
   personalRating          Float?
+  /// True when `personalRating` was set directly. The season rollup never
+  /// overwrites a manual rating; clearing it hands control back to the rollup.
+  personalRatingManual    Boolean     @default(false)
   computedPersonalScore   Float?
   personalScoreConfidence Float       @default(0)
   pairwiseScore           Float       @default(1000)
@@ -283,10 +330,10 @@ model MediaCredit {
   mediaId       String
   contributorId String
   role          CreditRole
-  order         Int        @default(0)
+  order         Int         @default(0)
   source        String?
   sourceId      String?
-  media         MediaItem  @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  media         MediaItem   @relation(fields: [mediaId], references: [id], onDelete: Cascade)
   contributor   Contributor @relation(fields: [contributorId], references: [id], onDelete: Cascade)
 
   @@id([mediaId, contributorId, role])
@@ -384,32 +431,33 @@ model ListItem {
 /// presentation. Use `getCurrentUser()` from `lib/user.ts` as the single source
 /// of truth for "who is acting".
 model User {
-  id            String    @id @default(cuid())
-  displayName   String
-  name          String?
-  email         String?   @unique
-  emailVerified DateTime?
-  image         String?
-  avatarColor   String?
-  isAdmin       Boolean   @default(false)
+  id              String    @id @default(cuid())
+  displayName     String
+  name            String?
+  email           String?   @unique
+  emailVerified   DateTime?
+  image           String?
+  avatarColor     String?
+  isAdmin         Boolean   @default(false)
   /// True for automated/system accounts (e.g. the metadata backfill bot).
   /// Excluded from user-facing lists like "Discover users".
-  isSystemAccount Boolean @default(false)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  isSystemAccount Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  accounts      Account[]
-  sessions      Session[]
-  userMedia     UserMedia[]
-  comparisons   PairwiseComparison[]
-  notes         Note[]
-  customLists   CustomList[]
-  importJobs    ImportJob[]
-  editSuggestions       MediaEditSuggestion[] @relation("EditSuggestionAuthor")
-  reviewedSuggestions   MediaEditSuggestion[] @relation("EditSuggestionReviewer")
-  createdMedia          MediaItem[]           @relation("MediaItemCreator")
-  following     UserFollow[]          @relation("Follower")
-  followers     UserFollow[]          @relation("Following")
+  accounts            Account[]
+  sessions            Session[]
+  userMedia           UserMedia[]
+  userSeasons         UserSeason[]
+  comparisons         PairwiseComparison[]
+  notes               Note[]
+  customLists         CustomList[]
+  importJobs          ImportJob[]
+  editSuggestions     MediaEditSuggestion[] @relation("EditSuggestionAuthor")
+  reviewedSuggestions MediaEditSuggestion[] @relation("EditSuggestionReviewer")
+  createdMedia        MediaItem[]           @relation("MediaItemCreator")
+  following           UserFollow[]          @relation("Follower")
+  followers           UserFollow[]          @relation("Following")
 }
 
 /// One-way follow between two users. `followerId` follows `followingId`. Public
@@ -436,14 +484,14 @@ model UserFollow {
 /// `afterJson` holds the serialized `MediaFormInput` payload. `mediaId` is
 /// nullable so the same queue can hold proposed new items.
 model MediaEditSuggestion {
-  id           String                  @id @default(cuid())
+  id           String               @id @default(cuid())
   mediaId      String?
   userId       String
   beforeJson   String?
   afterJson    String
-  status       EditSuggestionStatus    @default(PENDING)
+  status       EditSuggestionStatus @default(PENDING)
   note         String?
-  createdAt    DateTime                @default(now())
+  createdAt    DateTime             @default(now())
   reviewedAt   DateTime?
   reviewedById String?
   reviewNote   String?

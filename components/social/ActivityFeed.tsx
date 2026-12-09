@@ -20,16 +20,16 @@ function relative(date: Date): string {
 
 export function ActivityFeed({ items }: { items: ActivityFeedItem[] }) {
   return (
-    <DashboardSection
-      kicker="Activity"
-      title="From people you follow"
-    >
+    <DashboardSection kicker="Activity" title="From people you follow">
       {items.length === 0 ? (
         <Typography color="text.secondary" variant="body2">
           Follow other users to see what they&apos;re rating and finishing.
         </Typography>
       ) : (
-        <Stack divider={<Box sx={{ borderTop: 1, borderColor: "divider" }} />} spacing={1.25}>
+        <Stack
+          divider={<Box sx={{ borderTop: 1, borderColor: "divider" }} />}
+          spacing={1.25}
+        >
           {items.map((item) => (
             <Stack
               direction="row"
@@ -47,22 +47,40 @@ export function ActivityFeed({ items }: { items: ActivityFeedItem[] }) {
                 <Typography sx={{ fontSize: "0.875rem" }}>
                   <Link
                     href={`/u/${item.userId}`}
-                    style={{ color: "inherit", fontWeight: 600, textDecoration: "none" }}
+                    style={{
+                      color: "inherit",
+                      fontWeight: 600,
+                      textDecoration: "none",
+                    }}
                   >
                     {item.userDisplayName}
                   </Link>{" "}
-                  {item.kind === "completed" ? "completed" : "rated"}{" "}
+                  {item.finishedSeason
+                    ? `finished season ${item.finishedSeason} of`
+                    : item.kind === "completed"
+                      ? "completed"
+                      : "rated"}{" "}
                   <Link
                     href={`/media/${item.mediaId}`}
-                    style={{ color: "inherit", fontWeight: 600, textDecoration: "none" }}
+                    style={{
+                      color: "inherit",
+                      fontWeight: 600,
+                      textDecoration: "none",
+                    }}
                   >
                     {item.mediaTitle}
                   </Link>
                   {item.kind === "rated" && item.rating != null ? (
-                    <> · <strong>{item.rating}/10</strong></>
+                    <>
+                      {" "}
+                      · <strong>{item.rating}/10</strong>
+                    </>
                   ) : null}
                 </Typography>
-                <Typography color="text.secondary" sx={{ fontSize: "0.875rem" }}>
+                <Typography
+                  color="text.secondary"
+                  sx={{ fontSize: "0.875rem" }}
+                >
                   {relative(item.occurredAt)}
                 </Typography>
               </Box>

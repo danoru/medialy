@@ -2,7 +2,12 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { type CreditRole, MediaStatus, type MediaType, Prisma } from "@prisma/client";
+import {
+  type CreditRole,
+  MediaStatus,
+  type MediaType,
+  Prisma,
+} from "@prisma/client";
 import { creditKindForRole } from "@/lib/credits";
 import {
   searchCatalogPeople,
@@ -30,13 +35,14 @@ import {
   parseOptionalRating,
 } from "@/lib/validation";
 import { DEFAULT_USER_MEDIA, upsertUserMedia } from "@/lib/db/user-media";
-import {
-  completionFromForm,
-  completionPatchForStatus,
-} from "@/lib/completion";
+import { completionFromForm, completionPatchForStatus } from "@/lib/completion";
 import { requireUser, requireUserId } from "@/lib/user";
 import { inputToSnapshot, snapshotMediaItem } from "@/lib/edit-suggestions";
 import { statusAfterRating } from "@/lib/status-rules";
+import {
+  applySeriesStatusToSeasons,
+  rollupShowForUser,
+} from "@/lib/db/season-tracking";
 
 export type MediaFormActionState = {
   message: string;
@@ -199,6 +205,8 @@ export type RateResult = {
   previousStatus: MediaStatus;
   /** True when this rating promoted the item to COMPLETED. */
   autoCompleted: boolean;
+  /** True when clearing the show's own rating fell back to its season average. */
+  fromSeasons?: boolean;
 };
 
 /**
@@ -243,14 +251,24 @@ export async function updateMediaRating(
     }),
   );
   if (!saved) throw new Error("That media item no longer exists.");
+  // A rating that marked the show watched marks its seasons too, as the
+  // Watched button does.
+  if (promoted) await applySeriesStatusToSeasons(userId, id, promoted);
+  // Clearing the show's own rating hands it back to its season average.
+  const rolledUp =
+    personalRating == null ? await rollupShowForUser(userId, id) : {};
   await recomputeMediaScores(id, userId);
   revalidateUserMediaViews(id);
 
   return {
-    personalRating,
+    personalRating:
+      rolledUp.personalRating !== undefined
+        ? rolledUp.personalRating
+        : personalRating,
     status: promoted ?? previousStatus,
     previousStatus,
     autoCompleted: promoted != null,
+    fromSeasons: rolledUp.personalRating != null,
   };
 }
 
@@ -300,7 +318,7 @@ async function writeStatus(
     where: { userId_mediaId: { userId, mediaId } },
     select: { status: true, completedAt: true, completedAtUnsure: true },
   });
-  return guardMissingMedia(() =>
+  const saved = await guardMissingMedia(() =>
     upsertUserMedia(userId, mediaId, {
       status,
       ...completionPatchForStatus(
@@ -310,6 +328,10 @@ async function writeStatus(
       ),
     }),
   );
+  // Watched / un-watched on a show whose seasons you track carries down to
+  // them; see `applySeriesStatusToSeasons`.
+  if (saved) await applySeriesStatusToSeasons(userId, mediaId, status);
+  return saved;
 }
 
 /**
@@ -347,7 +369,11 @@ export async function toggleFavoriteMediaItem(id: string) {
     select: { isFavorite: true },
   });
   const isFavorite = !(item?.isFavorite ?? false);
-  if (!(await guardMissingMedia(() => upsertUserMedia(userId, id, { isFavorite })))) {
+  if (
+    !(await guardMissingMedia(() =>
+      upsertUserMedia(userId, id, { isFavorite }),
+    ))
+  ) {
     return;
   }
   revalidatePath("/library");
@@ -493,7 +519,9 @@ const MAX_NOTE_LENGTH = 5000;
 
 export async function addNote(id: string, formData: FormData) {
   const userId = await requireUserId();
-  const body = String(formData.get("body") ?? "").trim().slice(0, MAX_NOTE_LENGTH);
+  const body = String(formData.get("body") ?? "")
+    .trim()
+    .slice(0, MAX_NOTE_LENGTH);
   if (body) {
     const saved = await guardMissingMedia(() =>
       prisma.note.create({ data: { userId, mediaId: id, body } }),
@@ -509,7 +537,9 @@ export async function updateNote(
   formData: FormData,
 ) {
   const userId = await requireUserId();
-  const body = String(formData.get("body") ?? "").trim().slice(0, MAX_NOTE_LENGTH);
+  const body = String(formData.get("body") ?? "")
+    .trim()
+    .slice(0, MAX_NOTE_LENGTH);
   if (body) {
     await prisma.note.updateMany({
       where: { id: noteId, userId },
@@ -538,7 +568,9 @@ function isUniqueMediaTitleError(error: unknown) {
  * error page. Wrap only the Prisma write — never a `redirect()`, which works
  * by throwing.
  */
-async function guardMissingMedia(write: () => Promise<unknown>): Promise<boolean> {
+async function guardMissingMedia(
+  write: () => Promise<unknown>,
+): Promise<boolean> {
   try {
     await write();
     return true;

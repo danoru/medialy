@@ -17,6 +17,8 @@ export type ExternalRatingDTO = {
   source: ExternalRatingSource;
   score: number;
   scale: number;
+  /** A TV show's score worked out from its seasons, not entered on the show. */
+  derivedFromSeasons?: boolean;
 };
 
 export type ExternalRatingInput = {

@@ -1,4 +1,5 @@
 import { getSeasonViews, type SeasonView } from "@/lib/db/seasons";
+import { getSeasonTracking } from "@/lib/db/season-tracking";
 import { todayCalendarDate } from "@/lib/completion";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -120,7 +121,7 @@ export default async function MediaDetailPage({
   // active) roughly in half.
   const otherSelect = { id: true, title: true, mediaType: true } as const;
   const [
-    [relationsFrom, relationsTo, releaseEventRows, seasons],
+    [relationsFrom, relationsTo, releaseEventRows, seasons, seasonTracking],
     otherUserMedia,
     matchSummary,
     friendActivity,
@@ -145,6 +146,9 @@ export default async function MediaDetailPage({
       rawItem.mediaType === "TV_SHOW"
         ? getSeasonViews(rawItem.id)
         : Promise.resolve<SeasonView[]>([]),
+      rawItem.mediaType === "TV_SHOW" && userId
+        ? getSeasonTracking(userId, rawItem.id)
+        : Promise.resolve(undefined),
     ]),
     // Community average: mean of other Medialy users' computedPersonalScore.
     // Distinct from Consensus (external sources only). Always excludes the
@@ -263,6 +267,7 @@ export default async function MediaDetailPage({
       releaseEvents={releaseEvents}
       seasons={seasons}
       seasonsAsOf={todayCalendarDate().toISOString()}
+      seasonTracking={seasonTracking}
       userId={userId}
     />
   );

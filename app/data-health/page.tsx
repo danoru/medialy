@@ -47,6 +47,7 @@ const GROUPS: Array<{ key: MetadataGapCheck["group"]; label: string }> = [
   { key: "genres", label: "Genres" },
   { key: "credits", label: "Credits" },
   { key: "details", label: "Details" },
+  { key: "seasons", label: "Seasons" },
 ];
 
 const ROLE_LABEL: Record<CreditRole, string> = {
@@ -62,7 +63,7 @@ export default async function DataHealthPage({
 }: {
   searchParams: SearchParams;
 }) {
-  await requireAdmin("/data-health");
+  const admin = await requireAdmin("/data-health");
   const params = await searchParams;
   const requestedType = stringParam(params.type);
   const selectedType = isVisibleMediaType(requestedType)
@@ -74,7 +75,7 @@ export default async function DataHealthPage({
 
   // The default check depends on the counts, so they run first; the page of
   // rows and the duplicate scan then run side by side.
-  const counts = await getMetadataGapCounts(selectedType);
+  const counts = await getMetadataGapCounts(selectedType, admin.id);
   const selectedKey: MetadataGapKey | undefined = isMetadataGapKey(
     selectedType,
     requestedCheck,
@@ -88,6 +89,7 @@ export default async function DataHealthPage({
       ? getMetadataGapItems(
           selectedType,
           selectedKey,
+          admin.id,
           Number.isFinite(requestedPage) ? requestedPage : 1,
         )
       : null,
@@ -120,7 +122,9 @@ export default async function DataHealthPage({
             sx={{ mb: 2 }}
             slotProps={{
               indicator: {
-                sx: { backgroundColor: mediaTypeTabIndicatorColor(selectedType) },
+                sx: {
+                  backgroundColor: mediaTypeTabIndicatorColor(selectedType),
+                },
               },
             }}
             value={selectedType}

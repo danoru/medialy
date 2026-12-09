@@ -1,4 +1,8 @@
-import { applyFormSeasonChanges } from "@/lib/db/seasons";
+import { isDerivedFromSeasons } from "@/lib/seasons";
+import {
+  applyFormSeasonChanges,
+  refreshDerivedSeriesScores,
+} from "@/lib/db/seasons";
 import type {
   MediaStatus,
   MediaType,
@@ -68,6 +72,7 @@ type MediaWithTaxonomy = {
     source: import("@prisma/client").ExternalRatingSource;
     score: number;
     scale: number;
+    metadataJson?: string | null;
   }>;
 };
 
@@ -108,6 +113,9 @@ export function toMediaItemDTO(
       source: rating.source,
       score: rating.score,
       scale: rating.scale,
+      ...(isDerivedFromSeasons(rating.metadataJson)
+        ? { derivedFromSeasons: true }
+        : {}),
     })),
   };
 }
@@ -120,7 +128,7 @@ export async function getMediaItemDTO(id: string) {
       ...includeTaxonomy,
       ...userMediaInclude(userId),
       externalRatings: {
-        select: { source: true, score: true, scale: true },
+        select: { source: true, score: true, scale: true, metadataJson: true },
         orderBy: { source: "asc" },
       },
     },
@@ -513,6 +521,17 @@ export async function replaceManualExternalRatings(
     input.externalRatingRemovals,
   );
 
+  const derivedSources = new Set(
+    (
+      await prisma.externalRating.findMany({
+        where: { mediaId, metadataJson: { not: null } },
+        select: { source: true, metadataJson: true },
+      })
+    )
+      .filter((row) => isDerivedFromSeasons(row.metadataJson))
+      .map((row) => row.source),
+  );
+
   for (const write of writes) {
     if (write.action === "upsert") {
       await prisma.externalRating.upsert({
@@ -527,6 +546,8 @@ export async function replaceManualExternalRatings(
           score: write.score,
           scale: write.scale,
           fetchedAt: new Date(),
+          // Typed over a score derived from seasons: it's the show's own now.
+          ...(derivedSources.has(write.source) ? { metadataJson: null } : {}),
         },
       });
     } else {
@@ -535,6 +556,10 @@ export async function replaceManualExternalRatings(
       });
     }
   }
+
+  // Runs after the show's own scores so a score just cleared on the show can
+  // fall back to its seasons, and one just typed in wins over them.
+  if (input.mediaType === "TV_SHOW") await refreshDerivedSeriesScores(mediaId);
 }
 
 export function mediaMutationData(input: MediaFormInput) {
@@ -561,12 +586,14 @@ export function userMediaMutationData(input: MediaFormInput) {
   const data: {
     status?: MediaStatus;
     personalRating?: number | null;
+    personalRatingManual?: boolean;
     isFavorite?: boolean;
     completedAt?: Date | null;
   } = {};
   if (input.status !== undefined) data.status = input.status;
   if (input.personalRating !== undefined) {
     data.personalRating = input.personalRating;
+    data.personalRatingManual = input.personalRating != null;
   }
   if (input.isFavorite !== undefined) data.isFavorite = input.isFavorite;
   // A completion date only makes sense on a completed title; an import that

@@ -1,5 +1,6 @@
 import type { MediaStatus, MediaType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { getFinishedSeasons } from "@/lib/db/season-activity";
 import { getFollowCompatibility } from "@/lib/insights";
 import { VISIBLE_MEDIA_TYPES, visibleMediaTypeFilter } from "@/lib/media-types";
 import {
@@ -198,8 +199,18 @@ export async function getProfileData(): Promise<ProfileData> {
     }),
   ]);
 
+  const finishedSeasons = await getFinishedSeasons(
+    libraryRows
+      .filter((row) => row.media.mediaType === "TV_SHOW")
+      .map((row) => ({
+        userId: user.id,
+        mediaId: row.media.id,
+        updatedAt: row.updatedAt,
+      })),
+  );
   const library = libraryRows.map((row) => ({
     ...row,
+    finishedSeason: finishedSeasons.get(`${user.id}:${row.media.id}`) ?? null,
     media: {
       id: row.media.id,
       title: row.media.title,
@@ -216,59 +227,64 @@ export async function getProfileData(): Promise<ProfileData> {
   // Per-type panels. The ranking is your personal score — the refined score
   // where one exists (comparisons already feed it), else the raw rating — so
   // it is the same number the badge shows and it moves as you compare more.
-  const byType: ProfileTypeSection[] = VISIBLE_MEDIA_TYPES.map((type, index) => {
-    const rows = library.filter((row) => row.media.mediaType === type);
-    // "This year" only counts dated completions: rows finished before the
-    // completion date existed, or marked "not sure", are honest zeros here.
-    const completed = rows.filter((row) => row.status === "COMPLETED");
-    const counts = {
-      completed: completed.length,
-      thisYear: completed.filter(
-        (row) => row.completedAt?.getUTCFullYear() === thisYear,
-      ).length,
-      rated: rows.filter((row) => row.personalRating != null).length,
-      ranked: rows.filter(
-        (row) => row.comparisonCount >= RANKED_COMPARISON_TARGET,
-      ).length,
-    };
-    const topItems = rows
-      .map((row) => ({
-        media: row.media,
-        score: row.computedPersonalScore ?? row.personalRating ?? null,
-        pairwiseScore: row.pairwiseScore,
-      }))
-      .filter((entry): entry is typeof entry & { score: number } => entry.score != null)
-      .sort(
-        (a, b) =>
-          b.score - a.score ||
-          b.pairwiseScore - a.pairwiseScore ||
-          a.media.title.localeCompare(b.media.title),
-      )
-      .slice(0, TOP_SHOWN)
-      .map(({ media, score }) => ({ media, score }));
-    return {
-      mediaType: type,
-      counts,
-      hero: topItems[0] ?? null,
-      topItems,
-      favorites: rows
-        .filter((row) => row.isFavorite)
-        .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-        .slice(0, FAVORITES_SHOWN)
-        .map((row) => row.media),
-      recentActivity: mergeActivity(
-        rows,
-        recentComparisons[index] ?? [],
-        ACTIVITY_SHOWN,
-      ),
-      ratings: buildRatingHistogram(
-        rows.map((row) => ({
-          rating: row.personalRating,
-          consensus: row.consensus,
-        })),
-      ),
-    };
-  });
+  const byType: ProfileTypeSection[] = VISIBLE_MEDIA_TYPES.map(
+    (type, index) => {
+      const rows = library.filter((row) => row.media.mediaType === type);
+      // "This year" only counts dated completions: rows finished before the
+      // completion date existed, or marked "not sure", are honest zeros here.
+      const completed = rows.filter((row) => row.status === "COMPLETED");
+      const counts = {
+        completed: completed.length,
+        thisYear: completed.filter(
+          (row) => row.completedAt?.getUTCFullYear() === thisYear,
+        ).length,
+        rated: rows.filter((row) => row.personalRating != null).length,
+        ranked: rows.filter(
+          (row) => row.comparisonCount >= RANKED_COMPARISON_TARGET,
+        ).length,
+      };
+      const topItems = rows
+        .map((row) => ({
+          media: row.media,
+          score: row.computedPersonalScore ?? row.personalRating ?? null,
+          pairwiseScore: row.pairwiseScore,
+        }))
+        .filter(
+          (entry): entry is typeof entry & { score: number } =>
+            entry.score != null,
+        )
+        .sort(
+          (a, b) =>
+            b.score - a.score ||
+            b.pairwiseScore - a.pairwiseScore ||
+            a.media.title.localeCompare(b.media.title),
+        )
+        .slice(0, TOP_SHOWN)
+        .map(({ media, score }) => ({ media, score }));
+      return {
+        mediaType: type,
+        counts,
+        hero: topItems[0] ?? null,
+        topItems,
+        favorites: rows
+          .filter((row) => row.isFavorite)
+          .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
+          .slice(0, FAVORITES_SHOWN)
+          .map((row) => row.media),
+        recentActivity: mergeActivity(
+          rows,
+          recentComparisons[index] ?? [],
+          ACTIVITY_SHOWN,
+        ),
+        ratings: buildRatingHistogram(
+          rows.map((row) => ({
+            rating: row.personalRating,
+            consensus: row.consensus,
+          })),
+        ),
+      };
+    },
+  );
 
   // Taste. "Your library" here means titles you have actually experienced —
   // the same set the Compare page treats as rankable — plus anything rated.

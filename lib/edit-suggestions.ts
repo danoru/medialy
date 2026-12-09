@@ -3,6 +3,12 @@ import type {
   RelationKind,
   ReleaseKind,
 } from "@prisma/client";
+import {
+  criticSummary,
+  isDerivedFromSeasons,
+  seasonLabel,
+  type SeasonCriticScores,
+} from "@/lib/seasons";
 import { manualRatingDef } from "@/lib/external-ratings";
 import {
   RELATION_FORWARD_LABEL,
@@ -11,7 +17,6 @@ import {
 } from "@/lib/media-relations";
 import type { MediaFormInput } from "@/lib/types";
 import { prisma } from "@/lib/prisma";
-import { seasonLabel } from "@/lib/seasons";
 
 /**
  * Edit suggestions store the full proposed `MediaFormInput` so the admin
@@ -39,6 +44,7 @@ export type SnapshotSeason = {
   title: string | null;
   airDate: string | null; // ISO
   episodeCount: number | null;
+  criticScores?: SeasonCriticScores;
 };
 
 export type EditSuggestionSnapshot = {
@@ -122,6 +128,7 @@ function toSnapshotSeason(season: SnapshotSeason): SnapshotSeason {
     title: season.title,
     airDate: season.airDate,
     episodeCount: season.episodeCount,
+    ...(season.criticScores ? { criticScores: season.criticScores } : {}),
   };
 }
 
@@ -164,7 +171,12 @@ export async function snapshotMediaItem(
           orderBy: { order: "asc" },
         },
         externalRatings: {
-          select: { source: true, score: true, scale: true },
+          select: {
+            source: true,
+            score: true,
+            scale: true,
+            metadataJson: true,
+          },
           orderBy: { source: "asc" },
         },
       },
@@ -209,7 +221,13 @@ export async function snapshotMediaItem(
       a.role.localeCompare(b.role),
     ),
     externalRatings: item.externalRatings
-      .filter((rating) => manualRatingDef(rating.source) != null)
+      // A score derived from seasons isn't one anybody typed; the form
+      // doesn't show it, so the snapshot leaves it out too.
+      .filter(
+        (rating) =>
+          manualRatingDef(rating.source) != null &&
+          !isDerivedFromSeasons(rating.metadataJson),
+      )
       .map((rating) => ({
         source: rating.source,
         score: rating.score,
@@ -337,6 +355,7 @@ function formatField(key: string, value: unknown): string {
           seasonLabel(season),
           season.airDate ? season.airDate.slice(0, 10) : null,
           season.episodeCount ? `${season.episodeCount} ep` : null,
+          criticSummary(season.criticScores) || null,
         ]
           .filter(Boolean)
           .join(", "),

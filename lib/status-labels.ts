@@ -133,3 +133,8 @@ export function experiencedWord(mediaType?: MediaType | null): string {
 export function unexperiencedWord(mediaType?: MediaType | null): string {
   return isPlayed(mediaType) ? "unplayed" : "unseen";
 }
+
+/** A finished show with a new season out since (see `newSeasonOut`). */
+export function caughtUpLabel(seasonNumber: number): string {
+  return `Caught up · Season ${seasonNumber} out`;
+}

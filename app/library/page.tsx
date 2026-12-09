@@ -16,6 +16,7 @@ import { MediaStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { formatMediaType } from "@/lib/format";
 import { statusLabel } from "@/lib/status-labels";
+import { getNewSeasonsForUser, type NewSeason } from "@/lib/db/new-seasons";
 import {
   isVisibleMediaType,
   VISIBLE_MEDIA_TYPES,
@@ -116,7 +117,11 @@ export default async function MediaPage({
   // One person's titles, from the credits table itself — exact and fresh.
   if (personFilter) where.credits = { some: { contributorId: personFilter } };
 
-  const statusParam = stringParam(params.status);
+  const rawStatusParam = stringParam(params.status);
+  // "New season out" is a filter of its own, not a stored status: finished
+  // shows with a season aired since (see `getNewSeasonsForUser`).
+  const newSeasonFilter = rawStatusParam === NEW_SEASON_FILTER;
+  const statusParam = newSeasonFilter ? undefined : rawStatusParam;
   const favoriteParam = stringParam(params.favorite);
   const includeArchived = stringParam(params.archived) === "true";
 
@@ -137,6 +142,11 @@ export default async function MediaPage({
     }
     if (!includeArchived) {
       userMediaFilters.isArchived = false;
+    }
+
+    if (newSeasonFilter) {
+      const ids = [...(await getNewSeasonsForUser(userId)).keys()];
+      where.AND = [{ id: { in: ids } }];
     }
 
     if (hasUserMediaFilter) {
@@ -190,7 +200,8 @@ export default async function MediaPage({
   // A partial name ("scors") earns the People card only when titles found
   // nothing; otherwise the card would crowd an ordinary title search.
   const showPeople =
-    peopleMatches.wholeWordCount > 0 || (titleFilter !== "" && titleOnlyCount === 0);
+    peopleMatches.wholeWordCount > 0 ||
+    (titleFilter !== "" && titleOnlyCount === 0);
 
   const { items, total } = await findMediaPageItems({
     direction,
@@ -199,6 +210,18 @@ export default async function MediaPage({
     where,
     userId,
   });
+
+  const newSeasons = userId
+    ? await getNewSeasonsForUser(
+        userId,
+        items
+          .filter(
+            (item) =>
+              item.mediaType === "TV_SHOW" && item.status === "COMPLETED",
+          )
+          .map((item) => item.id),
+      )
+    : new Map<string, NewSeason>();
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   if (total > 0 && page > totalPages) {
@@ -209,7 +232,9 @@ export default async function MediaPage({
   const endIndex = Math.min(total, page * PAGE_SIZE);
 
   const selectedAccent =
-    selectedType === ALL_MEDIA_TYPES ? ACCENTS.brand : mediaAccent(selectedType);
+    selectedType === ALL_MEDIA_TYPES
+      ? ACCENTS.brand
+      : mediaAccent(selectedType);
 
   return (
     <Stack spacing={3}>
@@ -244,7 +269,8 @@ export default async function MediaPage({
           .
         </Typography>
         <Typography color="text.secondary" sx={{ mt: 0.75 }} variant="body2">
-          Filter, rate inline, and sort by your personal score or the overall consensus.
+          Filter, rate inline, and sort by your personal score or the overall
+          consensus.
         </Typography>
       </Box>
       <Card
@@ -351,6 +377,11 @@ export default async function MediaPage({
                   {statusLabel(status)}
                 </MenuItem>
               ))}
+              {userId &&
+              (selectedType === "TV_SHOW" ||
+                selectedType === ALL_MEDIA_TYPES) ? (
+                <MenuItem value={NEW_SEASON_FILTER}>New season out</MenuItem>
+              ) : null}
             </TextField>
             <TextField
               defaultValue={stringParam(params.favorite) ?? ""}
@@ -448,7 +479,9 @@ export default async function MediaPage({
         ) : (
           <MediaRatingsList
             canRate={userId != null}
-            items={items.map(toRatingsListItem)}
+            items={items.map((item) =>
+              toRatingsListItem(item, newSeasons.get(item.id)?.number),
+            )}
           />
         )}
         <CardContent>
@@ -467,12 +500,16 @@ export default async function MediaPage({
 }
 
 /** Flatten a Prisma row into the serializable shape the client list needs. */
-function toRatingsListItem(item: MediaListItem): MediaRatingsListItem {
+function toRatingsListItem(
+  item: MediaListItem,
+  newSeason: number | undefined,
+): MediaRatingsListItem {
   return {
     id: item.id,
     title: item.title,
     mediaType: item.mediaType,
     status: item.status,
+    newSeason: newSeason ?? null,
     personalRating: item.personalRating,
     computedPersonalScore: item.computedPersonalScore,
     computedConsensusScore: item.computedConsensusScore,
@@ -570,7 +607,8 @@ async function findMediaPageItems({
       .map((row) => ({
         id: row.id,
         title: row.title,
-        pairwiseScore: row.userMedia[0]?.pairwiseScore ?? DEFAULT_USER_MEDIA.pairwiseScore,
+        pairwiseScore:
+          row.userMedia[0]?.pairwiseScore ?? DEFAULT_USER_MEDIA.pairwiseScore,
         computedPersonalScore: row.userMedia[0]?.computedPersonalScore ?? null,
         personalRating: row.userMedia[0]?.personalRating ?? null,
       }))
@@ -692,6 +730,8 @@ function MediaResultsFooter({
   );
 }
 
+const NEW_SEASON_FILTER = "NEW_SEASON";
+
 function stringParam(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
 }
@@ -733,7 +773,6 @@ function orderBy(
   if (sort === "updatedAt") return [{ updatedAt: direction }, { title: "asc" }];
   return [{ title: direction }];
 }
-
 
 function buildMediaHref(
   params: Record<string, string | string[] | undefined>,

@@ -8,6 +8,10 @@ import { MAX_GENRES_PER_ITEM } from "@/lib/data/genre";
 import { clearComparisonsForMedia, type ComparisonPartner } from "@/lib/media";
 import { DEFAULT_USER_MEDIA } from "@/lib/db/user-media";
 import { prisma } from "@/lib/prisma";
+import { rollupShowForUser } from "@/lib/db/season-tracking";
+import { recomputeMediaScores } from "@/lib/scoring/recompute";
+import { refreshDerivedSeriesScores } from "@/lib/db/seasons";
+import { isDerivedFromSeasons } from "@/lib/seasons";
 
 type PrismaLike = PrismaClient | Prisma.TransactionClient;
 
@@ -62,6 +66,7 @@ export function mergeStatus(
 export type MergeableUserMedia = {
   status: MediaStatus;
   personalRating: number | null;
+  personalRatingManual: boolean;
   isFavorite: boolean;
   isArchived: boolean;
 };
@@ -81,11 +86,44 @@ export function mergeUserMediaFields(
   return {
     status: mergeStatus(survivor.status, duplicate.status),
     personalRating: survivor.personalRating ?? duplicate.personalRating,
+    // The flag travels with whichever rating survives.
+    personalRatingManual:
+      survivor.personalRating != null
+        ? survivor.personalRatingManual
+        : duplicate.personalRatingManual,
     // Favouriting either entry was a positive signal about the same work.
     isFavorite: survivor.isFavorite || duplicate.isFavorite,
     // Archiving is a statement about the row you keep seeing, so the
     // survivor's own choice stands.
     isArchived: survivor.isArchived,
+  };
+}
+
+export type MergeableUserSeason = {
+  status: MediaStatus;
+  rating: number | null;
+  completedAt: Date | null;
+  completedAtUnsure: boolean;
+};
+
+/**
+ * One user's two rows for the same season number, from the two shows being
+ * merged. Same rules as the show itself: a deliberate status wins, the
+ * survivor's rating and date win, and the duplicate fills what's missing.
+ * The date only carries over onto a completed season.
+ */
+export function mergeUserSeasonFields(
+  survivor: MergeableUserSeason,
+  duplicate: MergeableUserSeason,
+): MergeableUserSeason {
+  const status = mergeStatus(survivor.status, duplicate.status);
+  const dated =
+    survivor.completedAt || survivor.completedAtUnsure ? survivor : duplicate;
+  return {
+    status,
+    rating: survivor.rating ?? duplicate.rating,
+    completedAt: status === "COMPLETED" ? dated.completedAt : null,
+    completedAtUnsure: status === "COMPLETED" ? dated.completedAtUnsure : false,
   };
 }
 
@@ -333,12 +371,19 @@ export async function mergeMediaItems(
     return { result: { ok: false, reason: "type-mismatch" }, partners: [] };
   }
 
+  const seasonUsers = await prisma.userSeason.findMany({
+    where: { season: { mediaId: { in: [duplicateId, survivorId] } } },
+    select: { userId: true },
+    distinct: ["userId"],
+  });
+
   const partners = await prisma.$transaction(async (tx) => {
     await transferTaxonomy(tx, duplicateId, survivorId);
     await transferExternalRatings(tx, duplicateId, survivorId);
     await transferListItems(tx, duplicateId, survivorId);
     await transferRelations(tx, duplicateId, survivorId);
     await transferUserMedia(tx, duplicateId, survivorId);
+    await transferSeasons(tx, duplicateId, survivorId);
 
     // No unique constraint on these — a plain repoint is safe.
     await tx.note.updateMany({
@@ -364,6 +409,18 @@ export async function mergeMediaItems(
     // The duplicate itself is gone; don't ask to recompute a dead row.
     return affected.filter((partner) => partner.mediaId !== duplicateId);
   });
+
+  // Combined seasons can change what the show rolls up to for these users,
+  // and its score derived from season critic scores.
+  for (const { userId } of seasonUsers) {
+    const patch = await rollupShowForUser(userId, survivorId);
+    if (patch.personalRating !== undefined) {
+      await recomputeMediaScores(survivorId, userId);
+    }
+  }
+  if (survivor.mediaType === "TV_SHOW") {
+    await refreshDerivedSeriesScores(survivorId);
+  }
 
   return {
     result: {
@@ -465,12 +522,32 @@ async function transferExternalRatings(
 ) {
   const survivorRatings = await tx.externalRating.findMany({
     where: { mediaId: survivorId },
-    select: { source: true },
+    select: { id: true, source: true, metadataJson: true },
   });
-  const survivorSources = new Set(survivorRatings.map((row) => row.source));
   const movable = await tx.externalRating.findMany({
     where: { mediaId: duplicateId },
   });
+  // A survivor score derived from its seasons gives way to one somebody
+  // actually entered on the duplicate; the derived one is rebuilt after.
+  const typedOverDerived = survivorRatings.filter(
+    (row) =>
+      isDerivedFromSeasons(row.metadataJson) &&
+      movable.some(
+        (other) =>
+          other.source === row.source &&
+          !isDerivedFromSeasons(other.metadataJson),
+      ),
+  );
+  if (typedOverDerived.length > 0) {
+    await tx.externalRating.deleteMany({
+      where: { id: { in: typedOverDerived.map((row) => row.id) } },
+    });
+  }
+  const survivorSources = new Set(
+    survivorRatings
+      .filter((row) => !typedOverDerived.includes(row))
+      .map((row) => row.source),
+  );
   const ids = movable
     .filter((row) => !survivorSources.has(row.source))
     .map((row) => row.id);
@@ -602,5 +679,88 @@ async function transferUserMedia(
         comparisonCount: DEFAULT_USER_MEDIA.comparisonCount,
       },
     });
+  }
+}
+
+/**
+ * Seasons are matched by number. A season only the duplicate has moves across
+ * whole, with its user rows. Where both have it, the survivor's season keeps
+ * its curated fields and fills blanks from the duplicate's, and each user's
+ * two rows are combined (`mergeUserSeasonFields`). The duplicate's leftover
+ * seasons go when the duplicate is deleted.
+ */
+async function transferSeasons(
+  tx: PrismaLike,
+  duplicateId: string,
+  survivorId: string,
+) {
+  const [duplicateSeasons, survivorSeasons] = await Promise.all([
+    tx.mediaSeason.findMany({
+      where: { mediaId: duplicateId },
+      include: { userSeasons: true, externalRatings: true },
+    }),
+    tx.mediaSeason.findMany({
+      where: { mediaId: survivorId },
+      include: { userSeasons: true, externalRatings: true },
+    }),
+  ]);
+  const survivorByNumber = new Map(
+    survivorSeasons.map((season) => [season.number, season]),
+  );
+
+  for (const season of duplicateSeasons) {
+    const target = survivorByNumber.get(season.number);
+    if (!target) {
+      await tx.mediaSeason.update({
+        where: { id: season.id },
+        data: { mediaId: survivorId },
+      });
+      continue;
+    }
+
+    const blanks: Record<string, unknown> = {};
+    for (const field of [
+      "title",
+      "airDate",
+      "episodeCount",
+      "posterUrl",
+    ] as const) {
+      if (target[field] == null && season[field] != null) {
+        blanks[field] = season[field];
+      }
+    }
+    if (Object.keys(blanks).length > 0) {
+      await tx.mediaSeason.update({ where: { id: target.id }, data: blanks });
+    }
+
+    // Critic scores the survivor's season lacks come across; its own stay.
+    const targetSources = new Set(
+      target.externalRatings.map((rating) => rating.source),
+    );
+    for (const rating of season.externalRatings) {
+      if (targetSources.has(rating.source)) continue;
+      await tx.seasonExternalRating.update({
+        where: { id: rating.id },
+        data: { seasonId: target.id },
+      });
+    }
+
+    const targetByUser = new Map(
+      target.userSeasons.map((row) => [row.userId, row]),
+    );
+    for (const row of season.userSeasons) {
+      const existing = targetByUser.get(row.userId);
+      if (existing) {
+        await tx.userSeason.update({
+          where: { id: existing.id },
+          data: mergeUserSeasonFields(existing, row),
+        });
+      } else {
+        await tx.userSeason.update({
+          where: { id: row.id },
+          data: { seasonId: target.id },
+        });
+      }
+    }
   }
 }

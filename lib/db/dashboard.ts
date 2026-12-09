@@ -8,6 +8,10 @@ import { getRecommendations } from "@/lib/recommendations";
 import type { MediaItemDTO } from "@/lib/types";
 import { getCurrentUser } from "@/lib/user";
 import { startOfToday, UPCOMING_HORIZON_DAYS } from "@/lib/upcoming";
+import { getNewSeasonsForUser, type NewSeason } from "@/lib/db/new-seasons";
+
+/** One row of posters on the dashboard's TV view. */
+const NEW_SEASONS_TAKE = 10;
 import { RELEASE_KIND_LABEL } from "@/lib/media-relations";
 import { getCatalogWithUser } from "@/lib/db/catalog";
 import { TOP_RANKING } from "@/lib/scoring/config";
@@ -344,12 +348,30 @@ export async function getDashboardData() {
     recommendations,
     topRankingContext,
     [seasonPremieres, releaseEventRows],
+    newSeasons,
   ] = await Promise.all([
     getCatalogWithUser(userId),
     getRecommendations(),
     buildOverallTopRankingContext(),
     getUpcomingFollowOns(today),
+    user
+      ? getNewSeasonsForUser(user.id)
+      : Promise.resolve(new Map<string, NewSeason>()),
   ]);
+
+  // Shows you finished that have a season out since, newest premiere first.
+  const catalogById = new Map(
+    mergedOverallTopItems.map((item) => [item.id, item]),
+  );
+  const newSeasonItems = [...newSeasons.entries()]
+    .sort(([, a], [, b]) => b.airDate.getTime() - a.airDate.getTime())
+    .slice(0, NEW_SEASONS_TAKE)
+    .flatMap(([mediaId, season]) => {
+      const item = catalogById.get(mediaId);
+      return item
+        ? [{ ...toMediaItemDTO(item), newSeason: season.number }]
+        : [];
+    });
 
   // Same window and ordering as the old per-type queries
   // (`getDashboardUpcomingWhere` + `dashboardUpcomingOrderBy` + take).
@@ -470,6 +492,7 @@ export async function getDashboardData() {
   // the dashboard reads: no per-signal explanations, no ranking working.
   return {
     userName: user?.displayName ?? null,
+    newSeasonItems,
     topItemsByMediaType: topItemsByMediaType.map((entry) => ({
       mediaType: entry.mediaType,
       items: entry.items.map(({ media, score }) => ({ media, score })),

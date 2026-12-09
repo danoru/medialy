@@ -121,6 +121,9 @@ export function MediaForm({
   const initialRatingValues = useMemo(() => {
     const map = new Map<string, string>();
     for (const rating of item?.externalRatings ?? []) {
+      // A show's score worked out from its seasons isn't one to edit here:
+      // saving it back would freeze it as a typed score.
+      if (rating.derivedFromSeasons) continue;
       map.set(rating.source, String(rating.score));
     }
     return map;
@@ -277,6 +280,10 @@ export function MediaForm({
           </Grid>
           {manualRatingDefs.map((def: ManualExternalRatingDef) => {
             const existing = initialRatingValues.get(def.source);
+            const fromSeasons = item?.externalRatings?.find(
+              (rating) =>
+                rating.source === def.source && rating.derivedFromSeasons,
+            );
             return (
               <Grid key={def.source} size={{ xs: 12, md: 6 }}>
                 <TextField
@@ -285,7 +292,9 @@ export function MediaForm({
                   helperText={
                     existing
                       ? `Score on a 0–${def.scale} scale. Blank leaves the saved score alone.`
-                      : `Score on a 0–${def.scale} scale.`
+                      : fromSeasons
+                        ? `${fromSeasons.score} from the seasons' scores. A score typed here replaces it.`
+                        : `Score on a 0–${def.scale} scale.`
                   }
                   label={def.label}
                   name={def.field}
