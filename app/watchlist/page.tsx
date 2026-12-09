@@ -1,6 +1,5 @@
 import AutoAwesomeIcon from "@mui/icons-material/AutoAwesome";
 import BookmarkIcon from "@mui/icons-material/Bookmark";
-import FormatListNumberedIcon from "@mui/icons-material/FormatListNumbered";
 import GroupIcon from "@mui/icons-material/Group";
 import LocalFireDepartmentIcon from "@mui/icons-material/LocalFireDepartment";
 import PlaylistAddCheckIcon from "@mui/icons-material/PlaylistAddCheck";
@@ -14,9 +13,6 @@ import {
   CardContent,
   Chip,  LinearProgress,
   Stack,
-  Tab,
-  Tabs,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material/styles";
@@ -39,13 +35,18 @@ import {
 import { releaseYearLabel, compactDateLabel } from "@/lib/date-labels";
 import {
   mediaAccent,
-  mediaTypeIcon,  mediaTypeTabSx,
   shortMediaTypeLabel,
 } from "@/lib/media-ui-helpers";
 import { PosterImage, PosterThumb } from "@/components/media/PosterCard";
 import { ScoreRing, ScoreBars } from "@/components/media/ScoreDisplay";
+import { DividedStack } from "@/components/shared/DividedStack";
+import { HelpTooltip } from "@/components/shared/HelpTooltip";
 import { PageAccentBackground } from "@/components/shared/PageAccentBackground";
 import { WatchlistItemActions } from "@/components/watchlist/WatchlistItemActions";
+import {
+  QueueCountChip,
+  WatchlistTypeTabs,
+} from "@/components/watchlist/WatchlistTypeTabs";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Watchlist" };
@@ -207,42 +208,14 @@ function WatchlistHeader({
 
       <Card variant="outlined" sx={compactPanelSx}>
         <CardContent sx={{ p: 0.45, "&:last-child": { pb: 0.45 } }}>
-          <Tabs
-            allowScrollButtonsMobile
-            scrollButtons="auto"
-            sx={{
-              minHeight: 35,
-              "& .MuiTabs-indicator": { display: "none" },
-              "& .MuiTab-root": {
-                borderRadius: 1.5,
-                color: "text.secondary",
-                gap: 0.65,
-                minHeight: 34,
-                px: 1.35,
-                textTransform: "none",
-              },
-              "& .Mui-selected": {
-                bgcolor: "background.paper",
-                boxShadow: 1,
-                color: "text.primary",
-              },
-            }}
-            value={selectedType}
-            variant="scrollable"
-          >
-            {VISIBLE_MEDIA_TYPES.map((type) => (
-              <Tab
-                component="a"
-                href={buildWatchlistHref(type)}
-                icon={mediaTypeIcon(type) as React.ReactElement}
-                iconPosition="start"
-                key={type}
-                label={`${shortMediaTypeLabel(type)} (${countsByType.get(type) ?? 0})`}
-                sx={mediaTypeTabSx(type)}
-                value={type}
-              />
-            ))}
-          </Tabs>
+          <WatchlistTypeTabs
+            selectedType={selectedType}
+            tabs={VISIBLE_MEDIA_TYPES.map((type) => ({
+              href: buildWatchlistHref(type),
+              label: `${shortMediaTypeLabel(type)} (${countsByType.get(type) ?? 0})`,
+              type,
+            }))}
+          />
         </CardContent>
       </Card>
     </Stack>
@@ -290,12 +263,7 @@ function RankedQueuePanel({
               {selectedLabel}
             </Typography>
           </Stack>
-          <Chip
-            icon={<FormatListNumberedIcon />}
-            label={`${totalCount} items`}
-            size="small"
-            variant="outlined"
-          />
+          <QueueCountChip count={totalCount} />
         </Stack>
 
         <Box
@@ -319,11 +287,7 @@ function RankedQueuePanel({
           <Box />
         </Box>
 
-        <Stack
-          divider={
-            <Box sx={{ borderTop: "1px solid", borderColor: "divider" }} />
-          }
-        >
+        <DividedStack>
           {entries.map((entry, index) => (
             <QueueRow
               entry={entry}
@@ -331,7 +295,7 @@ function RankedQueuePanel({
               rank={pageStartIndex + index + 1}
             />
           ))}
-        </Stack>
+        </DividedStack>
 
         <QueuePagination
           currentPage={currentPage}
@@ -494,20 +458,13 @@ function QueueRow({ entry, rank }: { entry: Recommendation; rank: number }) {
             minWidth: 0,
           }}
         >
-          <Tooltip
-            arrow
-            enterTouchDelay={0}
-            placement="top"
-            title={MATCH_MEANING}
+          <HelpTooltip
+            aria-label={`${Math.round(entry.score)}% match. ${MATCH_MEANING}`}
+            help={MATCH_MEANING}
+            sx={{ alignSelf: "start", justifySelf: "start" }}
           >
-            <Box
-              aria-label={`${Math.round(entry.score)}% match. ${MATCH_MEANING}`}
-              sx={{ alignSelf: "start", cursor: "help", justifySelf: "start" }}
-              tabIndex={0}
-            >
-              <ScoreRing score={entry.score} size={46} />
-            </Box>
-          </Tooltip>
+            <ScoreRing score={entry.score} size={46} />
+          </HelpTooltip>
           <Box sx={{ alignSelf: "center" }}>
             <Typography
               sx={{
@@ -519,21 +476,11 @@ function QueueRow({ entry, rank }: { entry: Recommendation; rank: number }) {
             >
               {matchLabel(entry.score)}
             </Typography>
-            <Tooltip
-              arrow
-              enterTouchDelay={0}
-              placement="top"
-              slotProps={{ tooltip: { sx: { whiteSpace: "pre-line" } } }}
-              title={CONFIDENCE_TOOLTIP}
-            >
-              <Typography
-                color="text.secondary"
-                sx={{ cursor: "help", fontSize: "0.875rem", mt: 0.2 }}
-                tabIndex={0}
-              >
+            <HelpTooltip help={CONFIDENCE_TOOLTIP} sx={{ mt: 0.2 }}>
+              <Typography color="text.secondary" sx={{ fontSize: "0.875rem" }}>
                 {Math.round(entry.confidence * 100)}% confidence
               </Typography>
-            </Tooltip>
+            </HelpTooltip>
           </Box>
           <Stack
             direction="row"

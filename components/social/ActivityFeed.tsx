@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Box, Chip, Stack, Typography } from "@mui/material";
 import { DashboardSection } from "@/components/cinematic/CinematicPrimitives";
+import { DividedStack } from "@/components/shared/DividedStack";
 import { UserAvatar } from "@/components/social/UserAvatar";
 import type { ActivityFeedItem } from "@/lib/social/feed";
 
@@ -26,10 +27,7 @@ export function ActivityFeed({ items }: { items: ActivityFeedItem[] }) {
           Follow other users to see what they&apos;re rating and finishing.
         </Typography>
       ) : (
-        <Stack
-          divider={<Box sx={{ borderTop: 1, borderColor: "divider" }} />}
-          spacing={1.25}
-        >
+        <DividedStack spacing={1.25}>
           {items.map((item) => (
             <Stack
               direction="row"
@@ -91,7 +89,7 @@ export function ActivityFeed({ items }: { items: ActivityFeedItem[] }) {
               />
             </Stack>
           ))}
-        </Stack>
+        </DividedStack>
       )}
     </DashboardSection>
   );

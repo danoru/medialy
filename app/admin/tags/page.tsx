@@ -1,9 +1,7 @@
 import {
   Card,
   CardContent,
-  Checkbox,
   Chip,
-  FormControlLabel,
   MenuItem,
   Stack,
   TextField,
@@ -11,6 +9,7 @@ import {
 } from "@mui/material";
 import { TagCategory } from "@prisma/client";
 import { approveTag, rejectTag } from "@/app/admin/tags/actions";
+import { CheckboxField } from "@/components/shared/CheckboxField";
 import { StatePanel } from "@/components/shared/StatePanel";
 import { ActionToastButton } from "@/components/shared/Toasts";
 import { formatMediaType } from "@/lib/format";
@@ -106,30 +105,20 @@ export default async function AdminTagsPage() {
                           sx={{ flexWrap: "wrap", gap: 1 }}
                         >
                           {VISIBLE_MEDIA_TYPES.map((mediaType) => (
-                            <FormControlLabel
-                              control={
-                                <Checkbox
-                                  defaultChecked={mediaTypesFromJson(
-                                    tag.mediaTypesJson,
-                                  ).includes(mediaType)}
-                                  name="mediaTypes"
-                                  size="small"
-                                  value={mediaType}
-                                />
-                              }
+                            <CheckboxField
+                              defaultChecked={mediaTypesFromJson(
+                                tag.mediaTypesJson,
+                              ).includes(mediaType)}
                               key={mediaType}
                               label={formatMediaType(mediaType)}
+                              name="mediaTypes"
+                              value={mediaType}
                             />
                           ))}
-                          <FormControlLabel
-                            control={
-                              <Checkbox
-                                defaultChecked={tag.discoverable}
-                                name="discoverable"
-                                size="small"
-                              />
-                            }
+                          <CheckboxField
+                            defaultChecked={tag.discoverable}
                             label="Discoverable"
+                            name="discoverable"
                           />
                         </Stack>
                         <Stack direction="row" spacing={1}>

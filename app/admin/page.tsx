@@ -5,7 +5,6 @@ import {
   CardActionArea,
   CardContent,
   Chip,
-  Divider,
   Stack,
   Table,
   TableBody,
@@ -30,6 +29,7 @@ import { formatMediaType } from "@/lib/format";
 import { getAdminReviewCounts } from "@/lib/db/admin-review";
 import { getAdminSignals } from "@/lib/db/admin-signals";
 import { Sparkline } from "@/components/admin/Sparkline";
+import { DividedStack } from "@/components/shared/DividedStack";
 
 export const metadata = { title: "Admin" };
 export const dynamic = "force-dynamic";
@@ -237,7 +237,7 @@ export default async function AdminPage() {
                   No activity yet.
                 </Typography>
               ) : (
-                <Stack divider={<Divider flexItem />} spacing={0}>
+                <DividedStack spacing={0}>
                   {signals.feed.map((event) => (
                     <Stack
                       direction="row"
@@ -268,7 +268,7 @@ export default async function AdminPage() {
                       </Typography>
                     </Stack>
                   ))}
-                </Stack>
+                </DividedStack>
               )}
             </CardContent>
           </Card>
